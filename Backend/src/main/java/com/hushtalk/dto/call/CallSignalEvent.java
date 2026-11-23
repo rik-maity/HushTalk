@@ -1,3 +1,4 @@
+
 package com.hushtalk.dto.call;
 
 import java.time.Instant;
@@ -17,6 +18,8 @@ public record CallSignalEvent(
         String callType,
 
         String status,
+
+        String connectionState,
 
         String sdp,
 

@@ -126,3 +126,12 @@ export async function fetchConversationMembers(conversationId) {
 
   return data;
 }
+
+
+export async function fetchConversationPresence(conversationId) {
+  const { data } = await api.get(
+    `/api/v1/presence/conversations/${conversationId}`
+  );
+
+  return data;
+}

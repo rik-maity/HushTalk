@@ -220,10 +220,20 @@ export function useCallSocket({ accessToken, onCallEvent }) {
     [publish]
   );
 
+  const updateCallState = useCallback(
+  (callId, state) => {
+    publish(`/app/calls/${callId}/state`, {
+      state: String(state).toUpperCase()
+    });
+  },
+  [publish]
+);
+
   return {
     connected,
     socketError,
     initiateCall,
+    updateCallState,
     acceptCall,
     rejectCall,
     endCall,

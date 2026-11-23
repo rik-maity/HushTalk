@@ -14,6 +14,7 @@ import org.springframework.stereotype.Controller;
 
 import java.security.Principal;
 import java.util.UUID;
+import com.hushtalk.dto.call.CallStateUpdateRequest;
 
 @Controller
 public class CallSignalingController {
@@ -35,6 +36,19 @@ public class CallSignalingController {
         callSignalingService.initiate(
                 request,
                 authenticatedUserId(principal)
+        );
+    }
+
+    @MessageMapping("/calls/{callId}/state")
+    public void updateConnectionState(
+            @DestinationVariable UUID callId,
+            @Valid @Payload CallStateUpdateRequest request,
+            Principal principal
+    ) {
+        callSignalingService.updateConnectionState(
+                callId,
+                authenticatedUserId(principal),
+                request.state()
         );
     }
 

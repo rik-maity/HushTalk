@@ -14,12 +14,14 @@ export default function useWebRTC({
   call,
   sendOffer,
   sendAnswer,
-  sendIceCandidate
+  sendIceCandidate,
+  updateCallState
 }) {
   const peerConnectionRef = useRef(null);
   const localStreamRef = useRef(null);
   const localMediaPromiseRef = useRef(null);
   const remoteStreamRef = useRef(null);
+  const lastReportedStateRef = useRef({});
 
   const callIdRef = useRef(null);
   const pendingCandidatesRef = useRef([]);
@@ -34,6 +36,32 @@ export default function useWebRTC({
 
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(true);
+
+  // -----------------------------------------
+  // Report call state to backend
+  // -----------------------------------------
+
+  const reportCallState = useCallback(
+    (callId, state) => {
+      if (!callId || !state) return;
+
+      if (lastReportedStateRef.current[callId] === state) {
+        return;
+      }
+
+      lastReportedStateRef.current[callId] = state;
+
+      try {
+        updateCallState(callId, state);
+      } catch (error) {
+        console.error(
+          "Could not synchronize call state:",
+          error
+        );
+      }
+    },
+    [updateCallState]
+  );
 
   // -----------------------------------------
   // Close peer connection and stop all tracks
@@ -142,11 +170,32 @@ export default function useWebRTC({
         }
       };
 
+      // Report actual WebRTC connection state.
       pc.onconnectionstatechange = () => {
         if (callIdRef.current !== callId) return;
         if (!mountedRef.current) return;
 
-        setConnectionState(pc.connectionState);
+        const state = pc.connectionState;
+
+        setConnectionState(state);
+
+        switch (state) {
+          case "connecting":
+            reportCallState(callId, "CONNECTING");
+            break;
+
+          case "connected":
+            reportCallState(callId, "CONNECTED");
+            break;
+
+          case "disconnected":
+          case "failed":
+            reportCallState(callId, "RECONNECTING");
+            break;
+
+          default:
+            break;
+        }
       };
 
       pc.oniceconnectionstatechange = () => {
@@ -165,7 +214,11 @@ export default function useWebRTC({
 
       return pc;
     },
-    [closePeerConnection, sendIceCandidate]
+    [
+      closePeerConnection,
+      sendIceCandidate,
+      reportCallState
+    ]
   );
 
   // -----------------------------------------
@@ -416,6 +469,10 @@ export default function useWebRTC({
 
       if (previousCallId) {
         offerStartedRef.current.delete(previousCallId);
+      }
+
+      if (nextCallId) {
+        delete lastReportedStateRef.current[nextCallId];
       }
 
       callIdRef.current = nextCallId;

@@ -32,10 +32,12 @@ public class JwtStompInterceptor implements ChannelInterceptor {
             );
 
     // Existing conversation SUBSCRIBE destinations.
+
     private static final Pattern CONVERSATION_SUBSCRIBE_DESTINATION =
             Pattern.compile(
-                    "^/topic/conversations/(\\d+)(?:/(typing|receipts|reactions))?$"
+                    "^/topic/conversations/(\\d+)(?:/(typing|receipts|reactions|presence))?$"
             );
+
 
     // New call signaling SEND destinations.
     private static final Pattern CALL_SEND_DESTINATION =

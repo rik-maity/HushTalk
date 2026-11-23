@@ -13,28 +13,37 @@ import {
 } from "lucide-react";
 
 function getConnectionLabel(state) {
-  switch (state) {
-    case "connected":
-      return "Connected";
+  switch (String(state || "").toUpperCase()) {
+    case "RINGING":
+      return "Ringing…";
 
-    case "connecting":
-    case "checking":
+    case "CONNECTING":
+    case "NEW":
+    case "CONNECTING":
+    case "CHECKING":
       return "Connecting media…";
 
-    case "disconnected":
-      return "Connection interrupted…";
+    case "CONNECTED":
+      return "Connected";
 
-    case "failed":
+    case "RECONNECTING":
+    case "DISCONNECTED":
+      return "Reconnecting…";
+
+    case "FAILED":
       return "Connection failed";
 
-    case "closed":
+    case "CLOSED":
+    case "ENDED":
       return "Call ended";
+
+    case "REJECTED":
+      return "Call declined";
 
     default:
       return "Preparing media…";
   }
 }
-
 export default function CallDialog({
   call,
   participantName,
@@ -247,7 +256,9 @@ export default function CallDialog({
               </p>
 
               <p className="text-xs text-slate-500">
-                {getConnectionLabel(connectionState)}
+                {getConnectionLabel(
+  call?.connectionState || connectionState
+)}
               </p>
             </div>
           )}
@@ -260,7 +271,9 @@ export default function CallDialog({
               </h2>
 
               <p className="mt-1 text-xs text-slate-300">
-                {getConnectionLabel(connectionState)}
+                {getConnectionLabel(
+  call?.connectionState || connectionState
+)}
               </p>
             </div>
 
@@ -379,7 +392,9 @@ export default function CallDialog({
           </h2>
 
           <p className="mt-2 text-sm text-slate-500">
-            {getConnectionLabel(connectionState)}
+            {getConnectionLabel(
+  call?.connectionState || connectionState
+)}
           </p>
 
           <span className="mt-3 inline-flex rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-500">

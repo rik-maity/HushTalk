@@ -1,3 +1,4 @@
+
 package com.hushtalk.service;
 
 import com.hushtalk.dto.call.CallInitiateRequest;
@@ -147,25 +148,97 @@ public class CallSignalingService {
         requireStatus(session, CallStatus.RINGING);
 
         session.status = CallStatus.ACCEPTED;
+        session.connectionState = "CONNECTING";
 
-        // Notify caller.
-        send(
-                session.callerId,
-                event(
-                        "CALL_ACCEPTED",
-                        session,
-                        userId,
-                        session.callerId,
-                        null,
-                        null,
-                        null,
-                        null
-                )
+        CallSignalEvent acceptedEvent = event(
+                "CALL_ACCEPTED",
+                session,
+                userId,
+                null,
+                null,
+                null,
+                null,
+                null
         );
+
+        // Both participants receive the authoritative state.
+        send(session.callerId, acceptedEvent);
+        send(session.calleeId, acceptedEvent);
     }
 
     // =====================================================
-    // 3. REJECT CALL
+    // 3. UPDATE WEBRTC CONNECTION STATE
+    // =====================================================
+
+    public synchronized void updateConnectionState(
+            UUID callId,
+            Long userId,
+            String requestedState
+    ) {
+
+        CallSession session = requireCall(callId);
+
+        requireParticipant(session, userId);
+        requireStatus(session, CallStatus.ACCEPTED);
+
+        if (requestedState == null || requestedState.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Connection state cannot be empty"
+            );
+        }
+
+        String nextState = requestedState.toUpperCase();
+
+        String currentState = session.connectionState;
+
+        // Ignore duplicate updates.
+        if (currentState.equals(nextState)) {
+            return;
+        }
+
+        boolean validTransition = switch (nextState) {
+
+            case "CONNECTING" ->
+                    currentState.equals("CONNECTING");
+
+            case "CONNECTED" ->
+                    currentState.equals("CONNECTING")
+                            || currentState.equals("RECONNECTING");
+
+            case "RECONNECTING" ->
+                    currentState.equals("CONNECTING")
+                            || currentState.equals("CONNECTED");
+
+            default -> false;
+        };
+
+        if (!validTransition) {
+            throw new IllegalStateException(
+                    "Invalid call state transition: "
+                            + currentState + " -> " + nextState
+            );
+        }
+
+        session.connectionState = nextState;
+
+        CallSignalEvent stateEvent = event(
+                "CALL_STATE_CHANGED",
+                session,
+                userId,
+                null,
+                null,
+                null,
+                null,
+                null
+        );
+
+        // Synchronize both participants.
+        send(session.callerId, stateEvent);
+        send(session.calleeId, stateEvent);
+    }
+
+    // =====================================================
+    // 4. REJECT CALL
     // =====================================================
 
     public synchronized void reject(
@@ -175,30 +248,33 @@ public class CallSignalingService {
 
         CallSession session = requireCall(callId);
 
+        requireParticipant(session, userId);
         requireCallee(session, userId);
         requireStatus(session, CallStatus.RINGING);
 
         session.status = CallStatus.REJECTED;
+        session.connectionState = "REJECTED";
 
-        send(
+        CallSignalEvent rejectedEvent = event(
+                "CALL_REJECTED",
+                session,
+                userId,
                 session.callerId,
-                event(
-                        "CALL_REJECTED",
-                        session,
-                        userId,
-                        session.callerId,
-                        null,
-                        null,
-                        null,
-                        null
-                )
+                null,
+                null,
+                null,
+                null
         );
+
+        // Notify both participants.
+        send(session.callerId, rejectedEvent);
+        send(session.calleeId, rejectedEvent);
 
         removeSession(session);
     }
 
     // =====================================================
-    // 4. END CALL
+    // 5. END CALL
     // =====================================================
 
     public synchronized void end(
@@ -210,29 +286,29 @@ public class CallSignalingService {
 
         requireParticipant(session, userId);
 
-        Long otherUserId = session.otherParticipant(userId);
-
         session.status = CallStatus.ENDED;
+        session.connectionState = "ENDED";
 
-        send(
-                otherUserId,
-                event(
-                        "CALL_ENDED",
-                        session,
-                        userId,
-                        otherUserId,
-                        null,
-                        null,
-                        null,
-                        null
-                )
+        CallSignalEvent endedEvent = event(
+                "CALL_ENDED",
+                session,
+                userId,
+                session.otherParticipant(userId),
+                null,
+                null,
+                null,
+                null
         );
+
+        // Notify both participants.
+        send(session.callerId, endedEvent);
+        send(session.calleeId, endedEvent);
 
         removeSession(session);
     }
 
     // =====================================================
-    // 5. SEND WEBRTC OFFER
+    // 6. SEND WEBRTC OFFER
     // =====================================================
 
     public synchronized void sendOffer(
@@ -269,7 +345,7 @@ public class CallSignalingService {
     }
 
     // =====================================================
-    // 6. SEND WEBRTC ANSWER
+    // 7. SEND WEBRTC ANSWER
     // =====================================================
 
     public synchronized void sendAnswer(
@@ -306,7 +382,7 @@ public class CallSignalingService {
     }
 
     // =====================================================
-    // 7. EXCHANGE ICE CANDIDATES
+    // 8. EXCHANGE ICE CANDIDATES
     // =====================================================
 
     public synchronized void sendIceCandidate(
@@ -338,7 +414,7 @@ public class CallSignalingService {
     }
 
     // =====================================================
-    // 8. VALIDATION HELPERS
+    // 9. VALIDATION HELPERS
     // =====================================================
 
     private CallSession requireCall(UUID callId) {
@@ -391,7 +467,7 @@ public class CallSignalingService {
     }
 
     // =====================================================
-    // 9. CLEANUP
+    // 10. CLEANUP
     // =====================================================
 
     private void removeSession(CallSession session) {
@@ -410,7 +486,7 @@ public class CallSignalingService {
     }
 
     // =====================================================
-    // 10. SEND PRIVATE EVENT
+    // 11. SEND PRIVATE EVENT
     // =====================================================
 
     private void send(
@@ -426,7 +502,7 @@ public class CallSignalingService {
     }
 
     // =====================================================
-    // 11. EVENT BUILDER
+    // 12. EVENT BUILDER
     // =====================================================
 
     private CallSignalEvent event(
@@ -448,6 +524,7 @@ public class CallSignalingService {
                 toUserId,
                 session.callType,
                 session.status.name(),
+                session.connectionState,
                 sdp,
                 candidate,
                 sdpMid,
@@ -457,7 +534,7 @@ public class CallSignalingService {
     }
 
     // =====================================================
-    // 12. CALL STATE
+    // 13. CALL STATUS
     // =====================================================
 
     private enum CallStatus {
@@ -468,7 +545,7 @@ public class CallSignalingService {
     }
 
     // =====================================================
-    // 13. CALL SESSION
+    // 14. CALL SESSION
     // =====================================================
 
     private static final class CallSession {
@@ -482,6 +559,8 @@ public class CallSignalingService {
         private final String callType;
 
         private CallStatus status = CallStatus.RINGING;
+
+        private String connectionState = "RINGING";
 
         private CallSession(
                 UUID callId,
