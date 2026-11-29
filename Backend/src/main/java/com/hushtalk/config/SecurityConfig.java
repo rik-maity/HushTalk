@@ -53,9 +53,7 @@ public class SecurityConfig {
         ));
 
         configuration.setExposedHeaders(List.of("Authorization"));
-
         configuration.setAllowCredentials(false);
-
         configuration.setMaxAge(Duration.ofHours(1));
 
         UrlBasedCorsConfigurationSource source =
@@ -74,20 +72,25 @@ public class SecurityConfig {
 
         http
                 .cors(Customizer.withDefaults())
-
                 .csrf(csrf -> csrf.disable())
-
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS
                         )
                 )
-
                 .authorizeHttpRequests(auth -> auth
+
+                        // Allow Spring Boot error dispatches
+                        .requestMatchers("/error").permitAll()
+
+                        // Public endpoints
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/users",
                                 "/api/v1/auth/login",
+                                "/api/v1/auth/google",
+                                "/api/v1/auth/verify-email",
+                                "/api/v1/auth/resend-verification",
                                 "/api/v1/auth/refresh",
                                 "/api/v1/auth/logout",
                                 "/api/v1/auth/forgot-password",
@@ -96,9 +99,9 @@ public class SecurityConfig {
 
                         .requestMatchers("/ws").permitAll()
 
+                        // All remaining endpoints require authentication
                         .anyRequest().authenticated()
                 )
-
                 .addFilterBefore(
                         jwtAuthenticationFilter,
                         UsernamePasswordAuthenticationFilter.class

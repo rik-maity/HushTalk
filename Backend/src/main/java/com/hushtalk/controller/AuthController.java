@@ -1,24 +1,36 @@
 
 package com.hushtalk.controller;
 
-import com.hushtalk.dto.AuthResponse;
-import com.hushtalk.dto.ForgotPasswordRequest;
-import com.hushtalk.dto.LoginRequest;
-import com.hushtalk.dto.RefreshTokenRequest;
-import com.hushtalk.dto.ResetPasswordRequest;
+import com.hushtalk.dto.*;
 import com.hushtalk.service.AuthService;
+import com.hushtalk.service.EmailVerificationWorkflowService;
+import com.hushtalk.service.GoogleAuthService;
 import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
 
-    private final AuthService authService;
+    private static final Logger log =
+            LoggerFactory.getLogger(AuthController.class);
 
-    public AuthController(AuthService authService) {
+    private final AuthService authService;
+    private final EmailVerificationWorkflowService verificationWorkflow;
+    private final GoogleAuthService googleAuthService;
+
+    public AuthController(
+            AuthService authService,
+            EmailVerificationWorkflowService verificationWorkflow,
+            GoogleAuthService googleAuthService
+    ) {
         this.authService = authService;
+        this.verificationWorkflow = verificationWorkflow;
+        this.googleAuthService = googleAuthService;
     }
 
     @PostMapping("/login")
@@ -26,6 +38,60 @@ public class AuthController {
             @Valid @RequestBody LoginRequest request
     ) {
         return authService.login(request);
+    }
+
+    @PostMapping("/google")
+    public AuthResponse googleLogin(
+            @Valid @RequestBody GoogleAuthRequest request
+    ) {
+        log.info("[GOOGLE CONTROLLER] Google login endpoint reached");
+
+        log.info("[GOOGLE CONTROLLER] ID token present: {}",
+                request.getIdToken() != null &&
+                        !request.getIdToken().isBlank());
+
+        log.info("[GOOGLE CONTROLLER] Username present: {}",
+                request.getUsername() != null &&
+                        !request.getUsername().isBlank());
+
+        return googleAuthService.authenticate(request);
+    }
+
+    @PostMapping("/google/link")
+    public ResponseEntity<Void> linkGoogle(
+            @RequestBody GoogleAuthRequest request,
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+
+        googleAuthService.linkGoogleAccount(
+                userId,
+                request.getIdToken()
+        );
+
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/verify-email")
+    public ResponseEntity<String> verifyEmail(
+            @Valid @RequestBody VerifyEmailRequest request
+    ) {
+        verificationWorkflow.verify(request.getToken());
+
+        return ResponseEntity.ok(
+                "Email verified successfully. You can now log in."
+        );
+    }
+
+    @PostMapping("/resend-verification")
+    public ResponseEntity<String> resendVerification(
+            @Valid @RequestBody ResendVerificationRequest request
+    ) {
+        verificationWorkflow.resend(request.getEmail());
+
+        return ResponseEntity.ok(
+                "If an unverified account exists with this email, a verification link will be sent."
+        );
     }
 
     @PostMapping("/refresh")

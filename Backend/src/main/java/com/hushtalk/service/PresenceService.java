@@ -3,30 +3,22 @@ package com.hushtalk.service;
 
 import com.hushtalk.dto.PresenceEvent;
 import com.hushtalk.dto.PresenceStatusResponse;
-
 import com.hushtalk.repository.ConversationMembershipRepository;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-
 import org.springframework.messaging.simp.SimpMessagingTemplate;
-
 import org.springframework.scheduling.TaskScheduler;
-
 import org.springframework.security.access.AccessDeniedException;
-
 import org.springframework.stereotype.Service;
-
 import java.time.Instant;
-
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ScheduledFuture;
+import java.util.UUID;
 
 
 @Service
@@ -45,6 +37,14 @@ public class PresenceService implements DisposableBean {
     private final TaskScheduler taskScheduler;
 
     private final long disconnectGracePeriodMs;
+
+    private final RedisPresenceStore redisPresenceStore;
+
+    private final long sessionRefreshIntervalMs;
+    private final RedisPresencePublisher redisPresencePublisher;
+
+    private final ConcurrentMap<String, ScheduledFuture<?>> sessionRefreshTasks =
+            new ConcurrentHashMap<>();
 
 
     /*
@@ -79,7 +79,6 @@ public class PresenceService implements DisposableBean {
     // =====================================================
     // CONSTRUCTOR
     // =====================================================
-
     public PresenceService(
 
             WebSocketSessionTracker sessionTracker,
@@ -92,7 +91,13 @@ public class PresenceService implements DisposableBean {
             TaskScheduler taskScheduler,
 
             @Value("${app.presence.disconnect-grace-period-ms:8000}")
-            long disconnectGracePeriodMs
+            long disconnectGracePeriodMs,
+
+            RedisPresenceStore redisPresenceStore,
+
+            @Value("${app.presence.redis-session-refresh-ms:15000}")
+            long sessionRefreshIntervalMs,
+            RedisPresencePublisher redisPresencePublisher
 
     ) {
 
@@ -103,6 +108,7 @@ public class PresenceService implements DisposableBean {
         this.messagingTemplate = messagingTemplate;
 
         this.taskScheduler = taskScheduler;
+        this.redisPresencePublisher = redisPresencePublisher;
 
         if (disconnectGracePeriodMs < 0) {
             throw new IllegalArgumentException(
@@ -111,6 +117,15 @@ public class PresenceService implements DisposableBean {
         }
 
         this.disconnectGracePeriodMs = disconnectGracePeriodMs;
+
+        this.redisPresenceStore = redisPresenceStore;
+        this.sessionRefreshIntervalMs = sessionRefreshIntervalMs;
+
+        if (sessionRefreshIntervalMs <= 0) {
+            throw new IllegalArgumentException(
+                    "Session refresh interval must be greater than zero"
+            );
+        }
     }
 
 
@@ -131,62 +146,23 @@ public class PresenceService implements DisposableBean {
 
         synchronized (state.lock) {
 
-            /*
-             * User is considered online if:
-             *
-             * 1. At least one active session exists.
-             * 2. A final disconnect is waiting for grace-period expiry.
-             */
-
             boolean wasOnline =
-                    sessionTracker.isUserConnected(userId)
-                            || state.pendingOfflineTask != null;
+                    redisPresenceStore.registerSession(userId, sessionId);
 
-
-            // Cancel a previously scheduled offline transition.
             if (state.pendingOfflineTask != null) {
-
                 state.pendingOfflineTask.cancel(false);
-
                 state.pendingOfflineTask = null;
             }
 
+            sessionTracker.registerSession(userId, sessionId);
 
-            // Invalidate any older scheduled disconnect callback.
-            state.disconnectGeneration++;
+            startSessionRefresh(userId, sessionId);
 
+            if (!wasOnline) {
+                logger.info("User became ONLINE | User ID: {}", userId);
 
-            boolean becameOnline =
-                    sessionTracker.registerSession(
-                            userId,
-                            sessionId
-                    );
-
-
-            /*
-             * Publish ONLINE only for a genuine OFFLINE -> ONLINE
-             * transition.
-             *
-             * If the user reconnects during the grace period,
-             * they were already logically ONLINE.
-             */
-
-            if (becameOnline && !wasOnline) {
-
-                state.lastSeen = null;
-
-                logger.info(
-                        "User became ONLINE | User ID: {}",
-                        userId
-                );
-
-                publishPresenceSafely(
-                        userId,
-                        true,
-                        null
-                );
+                publishPresenceSafely(userId, true, null);
             }
-
         }
     }
 
@@ -195,10 +171,7 @@ public class PresenceService implements DisposableBean {
     // 2. USER DISCONNECTED
     // =====================================================
 
-    public void onUserDisconnected(
-            Long userId,
-            String sessionId
-    ) {
+    public void onUserDisconnected(Long userId, String sessionId) {
 
         if (userId == null || sessionId == null) {
             return;
@@ -211,29 +184,32 @@ public class PresenceService implements DisposableBean {
 
         synchronized (state.lock) {
 
-            boolean becameOffline =
-                    sessionTracker.removeSession(
+            ScheduledFuture<?> refreshTask =
+                    sessionRefreshTasks.remove(sessionId);
+
+            if (refreshTask != null) {
+                refreshTask.cancel(false);
+            }
+
+            sessionTracker.removeSession(userId, sessionId);
+
+            String token = UUID.randomUUID().toString();
+
+            boolean finalSession =
+                    redisPresenceStore.beginDisconnect(
                             userId,
-                            sessionId
+                            sessionId,
+                            token,
+                            disconnectGracePeriodMs
                     );
 
-
-            // Ignore duplicate or non-final disconnections.
-            if (!becameOffline) {
+            if (!finalSession) {
                 return;
             }
 
-
             if (state.pendingOfflineTask != null) {
-
                 state.pendingOfflineTask.cancel(false);
-
-                state.pendingOfflineTask = null;
             }
-
-
-            long generation = ++state.disconnectGeneration;
-
 
             logger.info(
                     "Final session disconnected | User: {} | Grace period: {} ms",
@@ -241,61 +217,29 @@ public class PresenceService implements DisposableBean {
                     disconnectGracePeriodMs
             );
 
-
-            /*
-             * Do not publish OFFLINE immediately.
-             *
-             * Wait for the grace period to allow reconnection.
-             */
-
             try {
 
                 ScheduledFuture<?> task = taskScheduler.schedule(
-
-                        () -> completeOfflineTransition(
-                                userId,
-                                state,
-                                generation
-                        ),
-
-                        Instant.now().plusMillis(
-                                disconnectGracePeriodMs
-                        )
+                        () -> completeOfflineTransition(userId, token),
+                        Instant.now().plusMillis(disconnectGracePeriodMs)
                 );
 
-
                 if (task == null) {
-
-                    state.pendingOfflineTask = null;
-
-                    completeOfflineTransitionLocked(
-                            userId,
-                            state,
-                            generation
-                    );
-
+                    completeOfflineTransition(userId, token);
                 } else {
-
                     state.pendingOfflineTask = task;
                 }
 
             } catch (RuntimeException exception) {
 
                 logger.error(
-                        "Could not schedule offline transition for user {}",
+                        "Could not schedule offline transition | User: {}",
                         userId,
                         exception
                 );
 
-                state.pendingOfflineTask = null;
-
-                completeOfflineTransitionLocked(
-                        userId,
-                        state,
-                        generation
-                );
+                completeOfflineTransition(userId, token);
             }
-
         }
     }
 
@@ -304,73 +248,47 @@ public class PresenceService implements DisposableBean {
     // 3. COMPLETE OFFLINE TRANSITION
     // =====================================================
 
-    private void completeOfflineTransition(
-            Long userId,
-            PresenceState state,
-            long generation
-    ) {
-
-        synchronized (state.lock) {
-
-            completeOfflineTransitionLocked(
-                    userId,
-                    state,
-                    generation
-            );
-        }
-    }
-
-
-    private void completeOfflineTransitionLocked(
-            Long userId,
-            PresenceState state,
-            long generation
-    ) {
-
-        /*
-         * Ignore an outdated scheduled task.
-         *
-         * A newer connection/disconnection operation
-         * will have incremented the generation.
-         */
-
-        if (generation != state.disconnectGeneration) {
-            return;
-        }
-
-
-        state.pendingOfflineTask = null;
-
-
-        // A connection may have been established meanwhile.
-        if (sessionTracker.isUserConnected(userId)) {
-
-            logger.info(
-                    "Offline transition cancelled | User: {}",
-                    userId
-            );
-
-            return;
-        }
-
+    private void completeOfflineTransition(Long userId, String token) {
 
         Instant lastSeen = Instant.now();
 
-        state.lastSeen = lastSeen;
+        try {
 
+            boolean completed = redisPresenceStore.completeOffline(
+                    userId,
+                    token,
+                    lastSeen
+            );
 
-        logger.info(
-                "User became OFFLINE | User: {} | Last Seen: {}",
-                userId,
-                lastSeen
-        );
+            if (!completed) {
+                logger.info(
+                        "Offline transition cancelled or superseded | User: {}",
+                        userId
+                );
 
+                return;
+            }
 
-        publishPresenceSafely(
-                userId,
-                false,
-                lastSeen
-        );
+            logger.info(
+                    "User became OFFLINE | User: {} | Last Seen: {}",
+                    userId,
+                    lastSeen
+            );
+
+            publishPresenceSafely(
+                    userId,
+                    false,
+                    lastSeen
+            );
+
+        } catch (RuntimeException exception) {
+
+            logger.error(
+                    "Failed to complete offline transition | User: {}",
+                    userId,
+                    exception
+            );
+        }
     }
 
 
@@ -386,37 +304,14 @@ public class PresenceService implements DisposableBean {
 
         try {
 
-            List<Long> conversationIds =
-                    membershipRepository.findConversationIdsByUserId(
-                            userId
-                    );
-
-
             PresenceEvent event = new PresenceEvent(
-
                     userId,
-
                     online,
-
                     lastSeen,
-
                     Instant.now()
             );
 
-
-            for (Long conversationId : conversationIds) {
-
-                String destination =
-                        "/topic/conversations/"
-                                + conversationId
-                                + "/presence";
-
-
-                messagingTemplate.convertAndSend(
-                        destination,
-                        event
-                );
-            }
+            redisPresencePublisher.publish(event);
 
         } catch (RuntimeException exception) {
 
@@ -429,6 +324,33 @@ public class PresenceService implements DisposableBean {
         }
     }
 
+    private void startSessionRefresh(Long userId, String sessionId) {
+
+        ScheduledFuture<?> task = taskScheduler.scheduleAtFixedRate(
+
+                () -> {
+                    try {
+                        redisPresenceStore.refreshSession(userId, sessionId);
+                    } catch (RuntimeException exception) {
+                        logger.error(
+                                "Failed to refresh Redis session | User: {}",
+                                userId,
+                                exception
+                        );
+                    }
+                },
+
+                java.time.Duration.ofMillis(sessionRefreshIntervalMs)
+        );
+
+        ScheduledFuture<?> previous =
+                sessionRefreshTasks.put(sessionId, task);
+
+        if (previous != null) {
+            previous.cancel(false);
+        }
+    }
+
 
     // =====================================================
     // 5. GET USER PRESENCE
@@ -436,36 +358,17 @@ public class PresenceService implements DisposableBean {
 
     public PresenceStatusResponse getUserPresence(Long userId) {
 
-        PresenceState state = presenceStates.get(userId);
+        boolean online = redisPresenceStore.isUserOnline(userId);
 
-        if (state == null) {
+        Instant lastSeen = online
+                ? null
+                : redisPresenceStore.getLastSeen(userId);
 
-            return new PresenceStatusResponse(
-                    userId,
-                    sessionTracker.isUserConnected(userId),
-                    null
-            );
-        }
-
-
-        synchronized (state.lock) {
-
-            boolean online =
-                    sessionTracker.isUserConnected(userId)
-                            || state.pendingOfflineTask != null;
-
-
-            Instant lastSeen = online
-                    ? null
-                    : state.lastSeen;
-
-
-            return new PresenceStatusResponse(
-                    userId,
-                    online,
-                    lastSeen
-            );
-        }
+        return new PresenceStatusResponse(
+                userId,
+                online,
+                lastSeen
+        );
     }
 
 
@@ -557,6 +460,9 @@ public class PresenceService implements DisposableBean {
             }
 
         });
+
+        sessionRefreshTasks.values().forEach(task -> task.cancel(false));
+        sessionRefreshTasks.clear();
 
     }
 

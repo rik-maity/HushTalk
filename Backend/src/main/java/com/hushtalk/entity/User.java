@@ -1,4 +1,3 @@
-
 package com.hushtalk.entity;
 
 import jakarta.persistence.*;
@@ -18,7 +17,7 @@ public class User {
     @Column(nullable = false, unique = true)
     private String email;
 
-    @Column(nullable = false, length = 100)
+    @Column(nullable = true, length = 100)
     private String password;
 
     @Column(name = "email_verified", nullable = false)
@@ -26,6 +25,9 @@ public class User {
 
     @OneToMany(mappedBy = "createdBy")
     private List<Conversation> conversations;
+
+    @OneToMany(mappedBy = "user")
+    private List<OAuthAccount> oauthAccounts;
 
     public Long getId() {
         return id;
@@ -73,5 +75,13 @@ public class User {
 
     public void setConversations(List<Conversation> conversations) {
         this.conversations = conversations;
+    }
+
+    public List<OAuthAccount> getOauthAccounts() {
+        return oauthAccounts;
+    }
+
+    public void setOauthAccounts(List<OAuthAccount> oauthAccounts) {
+        this.oauthAccounts = oauthAccounts;
     }
 }

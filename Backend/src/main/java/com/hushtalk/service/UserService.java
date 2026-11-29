@@ -1,4 +1,3 @@
-
 package com.hushtalk.service;
 
 import com.hushtalk.dto.UserRequest;
@@ -19,13 +18,16 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final EmailVerificationWorkflowService verificationWorkflow;
 
     public UserService(
             UserRepository userRepository,
-            PasswordEncoder passwordEncoder
+            PasswordEncoder passwordEncoder,
+            EmailVerificationWorkflowService verificationWorkflow
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.verificationWorkflow = verificationWorkflow;
     }
 
     @Transactional
@@ -35,17 +37,19 @@ public class UserService {
                 .trim()
                 .toLowerCase(Locale.ROOT);
 
-        String username = request.getUsername().trim();
+        String username = request.getUsername()
+                .trim()
+                .toLowerCase(Locale.ROOT);
 
         if (userRepository.existsByEmailIgnoreCase(email)) {
             throw new UserAlreadyExistsException(
-                    "User with email already exists: " + email
+                    "An account with this email already exists."
             );
         }
 
-        if (userRepository.existsByUsername(username)) {
+        if (userRepository.existsByUsernameIgnoreCase(username)) {
             throw new UserAlreadyExistsException(
-                    "Username already exists: " + username
+                    "This username is already taken."
             );
         }
 
@@ -53,14 +57,14 @@ public class UserService {
 
         user.setUsername(username);
         user.setEmail(email);
-
         user.setPassword(
                 passwordEncoder.encode(request.getPassword())
         );
-
-        // No email verification required.
+        user.setEmailVerified(false);
 
         User savedUser = userRepository.save(user);
+
+        verificationWorkflow.sendVerification(savedUser);
 
         return new UserResponse(
                 savedUser.getId(),

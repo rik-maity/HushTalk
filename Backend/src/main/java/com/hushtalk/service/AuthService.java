@@ -1,4 +1,3 @@
-
 package com.hushtalk.service;
 
 import com.hushtalk.dto.AuthResponse;
@@ -31,7 +30,7 @@ public class AuthService {
     private final RefreshTokenService refreshTokenService;
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordResetService passwordResetService;
-    private final MockEmailService mockEmailService;
+    private final EmailService emailService;
 
     public AuthService(
             UserRepository userRepository,
@@ -40,7 +39,7 @@ public class AuthService {
             RefreshTokenService refreshTokenService,
             RefreshTokenRepository refreshTokenRepository,
             PasswordResetService passwordResetService,
-            MockEmailService mockEmailService
+            EmailService emailService
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
@@ -48,7 +47,7 @@ public class AuthService {
         this.refreshTokenService = refreshTokenService;
         this.refreshTokenRepository = refreshTokenRepository;
         this.passwordResetService = passwordResetService;
-        this.mockEmailService = mockEmailService;
+        this.emailService = emailService;
     }
 
     @Transactional
@@ -66,15 +65,30 @@ public class AuthService {
                         )
                 );
 
-        if (!passwordEncoder.matches(
-                request.getPassword(),
-                user.getPassword()
-        )) {
+        if (user.getPassword() == null ||
+                !passwordEncoder.matches(
+                        request.getPassword(),
+                        user.getPassword()
+                )) {
+
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
                     "Invalid email or password"
             );
         }
+
+        if (!user.isEmailVerified()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Please verify your email before logging in."
+            );
+        }
+
+        return createSession(user);
+    }
+
+    @Transactional
+    public AuthResponse createSession(User user) {
 
         String accessToken = jwtService.generateToken(
                 user.getId(),
@@ -120,7 +134,6 @@ public class AuthService {
         if (!currentToken.getExpiresAt().isAfter(Instant.now())) {
 
             currentToken.setRevokedAt(Instant.now());
-
             refreshTokenRepository.save(currentToken);
 
             throw new ResponseStatusException(
@@ -181,12 +194,13 @@ public class AuthService {
     public void forgotPassword(ForgotPasswordRequest request) {
 
         userRepository.findByEmailIgnoreCase(request.getEmail())
+                .filter(user -> user.getPassword() != null)
                 .ifPresent(user -> {
 
                     String resetToken =
                             passwordResetService.createResetToken(user);
 
-                    mockEmailService.sendPasswordResetEmail(
+                    emailService.sendPasswordResetEmail(
                             user.getEmail(),
                             resetToken
                     );
