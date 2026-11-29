@@ -10,7 +10,36 @@ export async function loginUser(payload) {
   return data;
 }
 
+export async function googleLogin(payload) {
+  const { data } = await api.post("/api/v1/auth/google", payload);
+  return data;
+}
+
+export async function linkGoogleAccount(idToken) {
+  await api.post("/api/v1/auth/google/link", { idToken });
+}
+
+export async function verifyEmail(token) {
+  const { data } = await api.post("/api/v1/auth/verify-email", {
+    token
+  });
+
+  return data;
+}
+
+export async function resendVerification(email) {
+  const { data } = await api.post(
+    "/api/v1/auth/resend-verification",
+    { email }
+  );
+
+  return data;
+}
+
 export async function logoutUser(refreshToken) {
   if (!refreshToken) return;
-  await api.post("/api/v1/auth/logout", { refreshToken });
+
+  await api.post("/api/v1/auth/logout", {
+    refreshToken
+  });
 }

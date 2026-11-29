@@ -102,6 +102,32 @@ export async function refreshAccessToken() {
 }
 
 api.interceptors.request.use((config) => {
+  const url = config.url || "";
+
+  const isPublicAuthRequest = [
+    "/api/v1/auth/login",
+    "/api/v1/auth/google",
+    "/api/v1/auth/refresh",
+    "/api/v1/auth/logout",
+    "/api/v1/auth/verify-email",
+    "/api/v1/auth/resend-verification",
+    "/api/v1/users"
+  ].some((path) => {
+    if (path === "/api/v1/users") {
+      return (
+        url.includes(path) &&
+        (config.method || "get").toLowerCase() === "post"
+      );
+    }
+
+    return url.includes(path);
+  });
+
+  if (isPublicAuthRequest) {
+    delete config.headers.Authorization;
+    return config;
+  }
+
   const auth = readStoredAuth();
 
   if (auth?.accessToken) {
@@ -117,8 +143,11 @@ function isAuthenticationRequest(config) {
 
   return (
     url.includes("/api/v1/auth/login") ||
+    url.includes("/api/v1/auth/google") ||
     url.includes("/api/v1/auth/refresh") ||
     url.includes("/api/v1/auth/logout") ||
+    url.includes("/api/v1/auth/verify-email") ||
+    url.includes("/api/v1/auth/resend-verification") ||
     (
       url.includes("/api/v1/users") &&
       (config.method || "get").toLowerCase() === "post"
@@ -159,6 +188,7 @@ api.interceptors.response.use(
 
 export function getErrorMessage(error) {
   return (
+    error?.response?.data?.code ||
     error?.response?.data?.message ||
     error?.response?.data?.detail ||
     error?.message ||

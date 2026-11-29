@@ -1,4 +1,3 @@
-
 import {
   createContext,
   useContext,
@@ -15,7 +14,8 @@ import {
 import {
   loginUser,
   logoutUser,
-  registerUser
+  registerUser,
+  googleLogin
 } from "../api/authApi";
 
 const AuthContext = createContext(null);
@@ -83,22 +83,21 @@ export function AuthProvider({ children }) {
 
   async function login(credentials) {
     const data = await loginUser(credentials);
-
     saveAuth(data);
-
     return data;
   }
 
   async function register(payload) {
-    await registerUser(payload);
+    return registerUser(payload);
+  }
 
-    const data = await loginUser({
-      email: payload.email,
-      password: payload.password
+  async function loginWithGoogle(idToken, username) {
+    const data = await googleLogin({
+      idToken,
+      username: username || null
     });
 
     saveAuth(data);
-
     return data;
   }
 
@@ -108,7 +107,7 @@ export function AuthProvider({ children }) {
     try {
       await logoutUser(refreshToken);
     } catch {
-      // Always clear the local session.
+      // Clear local authentication even if the API call fails.
     } finally {
       localStorage.removeItem(AUTH_STORAGE_KEY);
       applyAccessToken(null);
@@ -121,6 +120,7 @@ export function AuthProvider({ children }) {
     isAuthenticated: Boolean(auth?.accessToken),
     login,
     register,
+    loginWithGoogle,
     logout
   }), [auth]);
 
