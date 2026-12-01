@@ -19,6 +19,7 @@ import java.util.Base64;
 import java.util.List;
 import com.hushtalk.entity.ConversationType;
 import com.hushtalk.repository.FriendshipRepository;
+import com.hushtalk.dto.MediaAttachmentResponse;
 
 @Service
 public class MessageService {
@@ -29,6 +30,8 @@ public class MessageService {
     private final ConversationMembershipRepository membershipRepository;
     private final MessageReceiptService receiptService;
     private final FriendshipRepository friendshipRepository;
+    private final MediaMetadataRepository mediaMetadataRepository;
+    private final CloudinaryService cloudinaryService;
 
     public MessageService(
             MessageRepository messageRepository,
@@ -36,7 +39,9 @@ public class MessageService {
             UserRepository userRepository,
             ConversationMembershipRepository membershipRepository,
             MessageReceiptService receiptService,
-            FriendshipRepository friendshipRepository
+            FriendshipRepository friendshipRepository,
+            MediaMetadataRepository mediaMetadataRepository,
+            CloudinaryService cloudinaryService
     ) {
         this.messageRepository = messageRepository;
         this.conversationRepository = conversationRepository;
@@ -44,8 +49,9 @@ public class MessageService {
         this.membershipRepository = membershipRepository;
         this.receiptService = receiptService;
         this.friendshipRepository = friendshipRepository;
+        this.mediaMetadataRepository = mediaMetadataRepository;
+        this.cloudinaryService = cloudinaryService;
     }
-
     @Transactional
     public MessageResponse createMessage(
             Long conversationId,
@@ -271,9 +277,30 @@ public class MessageService {
         }
     }
 
-    private MessageResponse toResponse(Message message) {
+    public MessageResponse toResponse(Message message) {
 
         Message reply = message.getReplyToMessage();
+
+        List<MediaAttachmentResponse> attachments =
+                mediaMetadataRepository.findByMessageId(
+                                message.getId()
+                        )
+                        .stream()
+                        .map(media -> new MediaAttachmentResponse(
+                                media.getId(),
+                                media.getFileName(),
+                                media.getContentType(),
+                                media.getFileSize(),
+                                media.getResourceType(),
+                                media.getResourceType() == null
+                                        ? null
+                                        : cloudinaryService.generateSignedUrl(
+                                        media.getObjectKey(),
+                                        media.getResourceType()
+                                ),
+                                media.getCreatedAt()
+                        ))
+                        .toList();
 
         return new MessageResponse(
                 message.getId(),
@@ -281,9 +308,12 @@ public class MessageService {
                 message.getSender().getId(),
                 message.getContent(),
                 message.getCreatedAt(),
+
                 reply != null ? reply.getId() : null,
                 reply != null ? reply.getContent() : null,
-                reply != null ? reply.getSender().getId() : null
+                reply != null ? reply.getSender().getId() : null,
+
+                attachments
         );
     }
 }

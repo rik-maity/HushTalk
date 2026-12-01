@@ -1,7 +1,7 @@
-
 package com.hushtalk.dto;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 public class MessageResponse {
 
@@ -15,6 +15,8 @@ public class MessageResponse {
     private final String replyToMessageContent;
     private final Long replyToSenderId;
 
+    private final List<MediaAttachmentResponse> attachments;
+
     public MessageResponse(
             Long id,
             Long conversationId,
@@ -23,16 +25,22 @@ public class MessageResponse {
             LocalDateTime createdAt,
             Long replyToMessageId,
             String replyToMessageContent,
-            Long replyToSenderId
+            Long replyToSenderId,
+            List<MediaAttachmentResponse> attachments
     ) {
         this.id = id;
         this.conversationId = conversationId;
         this.senderId = senderId;
         this.content = content;
         this.createdAt = createdAt;
+
         this.replyToMessageId = replyToMessageId;
         this.replyToMessageContent = replyToMessageContent;
         this.replyToSenderId = replyToSenderId;
+
+        this.attachments = attachments == null
+                ? List.of()
+                : List.copyOf(attachments);
     }
 
     public Long getId() {
@@ -65,5 +73,9 @@ public class MessageResponse {
 
     public Long getReplyToSenderId() {
         return replyToSenderId;
+    }
+
+    public List<MediaAttachmentResponse> getAttachments() {
+        return attachments;
     }
 }

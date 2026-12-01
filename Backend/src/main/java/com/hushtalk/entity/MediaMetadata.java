@@ -27,11 +27,18 @@ public class MediaMetadata {
     )
     private Message message;
 
+    // Stores Cloudinary public_id.
     @Column(
             name = "object_key",
             nullable = false
     )
     private String objectKey;
+
+    @Column(
+            name = "resource_type",
+            length = 20
+    )
+    private String resourceType;
 
     @Column(
             name = "file_name",
@@ -78,6 +85,14 @@ public class MediaMetadata {
 
     public void setObjectKey(String objectKey) {
         this.objectKey = objectKey;
+    }
+
+    public String getResourceType() {
+        return resourceType;
+    }
+
+    public void setResourceType(String resourceType) {
+        this.resourceType = resourceType;
     }
 
     public String getFileName() {
