@@ -298,23 +298,30 @@ export default function useCallManager({
     }
   }, [activeCall, endCall]);
 
-  const canCall = Boolean(
-    selected &&
-    conversationPeer &&
-    callConnected &&
-    !activeCall &&
-    !callStarting
-  );
+ const canCall = Boolean(
+  selected &&
+  selected.type === "DIRECT" &&
+  selected.canCall !== false &&
+  conversationPeer &&
+  callConnected &&
+  !activeCall &&
+  !callStarting
+);
 
-  const callDisabledReason = membersLoading
-    ? "Loading conversation members"
-    : !conversationPeer
-      ? "Calls currently support one-to-one conversations only"
-      : !callConnected
-        ? "Call signaling is disconnected"
-        : activeCall || callStarting
-          ? "You already have an active call"
-          : "Start a call";
+  const callDisabledReason =
+  selected?.type !== "DIRECT"
+    ? "Calling is only available in direct conversations"
+    : selected?.canCall === false
+      ? "You must be friends to call"
+      : membersLoading
+        ? "Loading conversation members"
+        : !conversationPeer
+          ? "Calls currently support one-to-one conversations only"
+          : !callConnected
+            ? "Call signaling is disconnected"
+            : activeCall || callStarting
+              ? "You already have an active call"
+              : "Start a call";
 
   return {
     conversationPeer,

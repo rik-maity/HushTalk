@@ -19,6 +19,7 @@ export default function useInboxSocket({
   onInboxMessage,
   onPresence,
   onConnected,
+  onNotification,
   conversationIds = []
 }) {
 
@@ -46,13 +47,15 @@ export default function useInboxSocket({
     handlerRef.current = {
       onInboxMessage,
       onPresence,
-      onConnected
+      onConnected,
+      onNotification
     };
 
   }, [
     onInboxMessage,
     onPresence,
-    onConnected
+    onConnected,
+    onNotification
   ]);
 
 
@@ -255,6 +258,23 @@ export default function useInboxSocket({
           }
 
         );
+        client.subscribe(
+  "/user/queue/notifications",
+  (frame) => {
+    try {
+      const notification = JSON.parse(frame.body);
+
+      handlerRef.current.onNotification?.(
+        notification
+      );
+    } catch (error) {
+      console.error(
+        "Could not parse notification event:",
+        error
+      );
+    }
+  }
+);
 
 
         /*

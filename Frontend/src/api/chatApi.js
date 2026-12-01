@@ -135,3 +135,23 @@ export async function fetchConversationPresence(conversationId) {
 
   return data;
 }
+
+export async function createOrGetDirectConversation(friendId) {
+  const { data } = await api.post(
+    `/api/v1/conversations/direct/${Number(friendId)}`
+  );
+
+  return data;
+}
+
+export async function createGroupConversation(name, memberIds) {
+  const { data } = await api.post(
+    "/api/v1/conversations/groups",
+    {
+      name,
+      memberIds: memberIds.map(Number)
+    }
+  );
+
+  return data;
+}

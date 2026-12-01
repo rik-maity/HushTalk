@@ -59,7 +59,10 @@ export async function refreshAccessToken() {
 
   if (!auth?.refreshToken) {
     expireSession();
-    throw new Error("Your session has expired. Please log in again.");
+
+    throw new Error(
+      "Your session has expired. Please log in again."
+    );
   }
 
   if (!refreshPromise) {
@@ -101,30 +104,43 @@ export async function refreshAccessToken() {
   return refreshPromise;
 }
 
-api.interceptors.request.use((config) => {
-  const url = config.url || "";
+// Public authentication endpoints must not receive
+// an old access token from localStorage.
+const publicAuthPaths = [
+  "/api/v1/auth/login",
+  "/api/v1/auth/google",
+  "/api/v1/auth/refresh",
+  "/api/v1/auth/logout",
+  "/api/v1/auth/verify-email",
+  "/api/v1/auth/resend-verification",
+  "/api/v1/auth/forgot-password",
+  "/api/v1/auth/reset-password"
+];
 
-  const isPublicAuthRequest = [
-    "/api/v1/auth/login",
-    "/api/v1/auth/google",
-    "/api/v1/auth/refresh",
-    "/api/v1/auth/logout",
-    "/api/v1/auth/verify-email",
-    "/api/v1/auth/resend-verification",
-    "/api/v1/users"
-  ].some((path) => {
-    if (path === "/api/v1/users") {
-      return (
-        url.includes(path) &&
-        (config.method || "get").toLowerCase() === "post"
-      );
+function isPublicAuthRequest(config) {
+  const url = config.url || "";
+  const method = (config.method || "get").toLowerCase();
+
+  return (
+    publicAuthPaths.some((path) => url.includes(path)) ||
+    (
+      url.includes("/api/v1/users") &&
+      method === "post"
+    )
+  );
+}
+
+// Attach the access token only to requests that need authentication.
+api.interceptors.request.use((config) => {
+
+  if (isPublicAuthRequest(config)) {
+
+    if (config.headers?.delete) {
+      config.headers.delete("Authorization");
+    } else if (config.headers) {
+      delete config.headers.Authorization;
     }
 
-    return url.includes(path);
-  });
-
-  if (isPublicAuthRequest) {
-    delete config.headers.Authorization;
     return config;
   }
 
@@ -138,20 +154,15 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// These requests must never trigger automatic refresh.
+// Google linking is intentionally excluded from refresh retries,
+// but still receives the authenticated access token above.
 function isAuthenticationRequest(config) {
   const url = config.url || "";
 
   return (
-    url.includes("/api/v1/auth/login") ||
-    url.includes("/api/v1/auth/google") ||
-    url.includes("/api/v1/auth/refresh") ||
-    url.includes("/api/v1/auth/logout") ||
-    url.includes("/api/v1/auth/verify-email") ||
-    url.includes("/api/v1/auth/resend-verification") ||
-    (
-      url.includes("/api/v1/users") &&
-      (config.method || "get").toLowerCase() === "post"
-    )
+    isPublicAuthRequest(config) ||
+    url.includes("/api/v1/auth/google/link")
   );
 }
 

@@ -10,7 +10,8 @@ export default function MessageComposer({
   replyingTo,
   getSenderName,
   onCancelReply,
-  onTypingChange
+  onTypingChange,
+  canSend = true
 }) {
   const typingTimerRef = useRef(null);
 
@@ -70,6 +71,12 @@ export default function MessageComposer({
       onSubmit={handleSubmit}
       className="border-t border-slate-100 bg-white p-4 md:px-7 md:py-5"
     >
+
+      {!canSend && (
+  <p className="mb-3 rounded-xl bg-amber-50 px-4 py-3 text-center text-sm text-amber-800">
+    You are no longer friends. This conversation is available as read-only history.
+  </p>
+)}
       {!connected && (
         <p className="mb-2 text-xs text-amber-600">
           Waiting for the real-time connection.
@@ -108,22 +115,27 @@ export default function MessageComposer({
 
       <div className="mx-auto flex max-w-4xl items-end gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2 focus-within:border-indigo-300 focus-within:bg-white">
         <textarea
-          value={value}
-          onChange={handleChange}
-          onKeyDown={handleKeyDown}
-          onBlur={handleBlur}
-          rows={1}
-          placeholder="Write a message…"
-          className="max-h-32 min-h-[42px] flex-1 resize-y bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
-        />
+  value={value}
+  onChange={handleChange}
+  onKeyDown={handleKeyDown}
+  onBlur={handleBlur}
+  disabled={!canSend}
+  rows={1}
+  placeholder={
+    canSend
+      ? "Write a message…"
+      : "This conversation is read-only"
+  }
+  className="max-h-32 min-h-[42px] flex-1 resize-y bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
+/>
 
         <button
-          type="submit"
-          disabled={!connected || !value.trim()}
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand text-white hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Send size={17} />
-        </button>
+  type="submit"
+  disabled={!canSend || !connected || !value.trim()}
+  className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand text-white hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
+>
+  <Send size={17} />
+</button>
       </div>
 
       <p className="mt-2 text-center text-[10px] text-slate-400">

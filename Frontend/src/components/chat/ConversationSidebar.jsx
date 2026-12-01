@@ -1,5 +1,5 @@
-
-import { LogOut, Plus, Search, UserRound } from "lucide-react";
+import { LogOut, Plus, Search,UserPlus ,UserRound,ShieldCheck } from "lucide-react";
+import NotificationCenter from "./NotificationCenter";
 
 import Avatar from "../ui/Avatar";
 
@@ -15,6 +15,7 @@ export default function ConversationSidebar({
   onSelect,
 
   onCreate,
+  onFindFriends,
 
   onLogout,
 
@@ -23,6 +24,9 @@ export default function ConversationSidebar({
   onSearch,
 
   currentUserId,
+  onAccountSecurity,
+  notifications,
+  onOpenNotification,
 
   presenceByConversation = {}
 
@@ -60,19 +64,30 @@ export default function ConversationSidebar({
         </div>
 
 
-        <button
+        <div className="flex items-center gap-2">
 
-          onClick={onCreate}
+          <NotificationCenter
+  manager={notifications}
+  onOpenNotification={onOpenNotification}
+/>
 
-          title="Create conversation"
+  <button
+    onClick={onFindFriends}
+    title="Find Friends"
+    className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-50 text-indigo-600 hover:bg-indigo-100"
+  >
+    <UserPlus size={19} />
+  </button>
 
-          className="grid h-10 w-10 place-items-center rounded-xl bg-brand text-white hover:bg-indigo-600"
+  <button
+    onClick={onCreate}
+    title="Create group"
+    className="grid h-10 w-10 place-items-center rounded-xl bg-brand text-white hover:bg-indigo-600"
+  >
+    <Plus size={19} />
+  </button>
 
-        >
-
-          <Plus size={19} />
-
-        </button>
+</div>
 
       </div>
 
@@ -367,6 +382,10 @@ export default function ConversationSidebar({
 
             <LogOut size={17} />
 
+          </button>
+
+          <button type="button" onClick={onAccountSecurity} title="Account security" aria-label="Account security" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-brand">
+            <ShieldCheck size={17} />
           </button>
 
         </div>

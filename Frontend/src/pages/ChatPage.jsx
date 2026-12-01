@@ -1,15 +1,14 @@
-
 import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
+  useRef,  
   useState
 } from "react";
 
 import { MessageCircle } from "lucide-react";
 
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 
 import { getUserIdFromToken } from "../api/client";
 
@@ -40,13 +39,20 @@ import CreateConversationModal from "../components/chat/CreateConversationModal"
 import Alert from "../components/ui/Alert";
 
 import CallDialog from "../components/chat/CallDialog";
-
+import CreateGroupModal from "../components/chat/CreateGroupModal";
+import { useLocation, useNavigate } from "react-router-dom";
+import useNotificationManager from "../hooks/useNotificationManager";
 
 export default function ChatPage() {
+
+  const location = useLocation();
 
   const { auth, logout } = useAuth();
 
   const [pageError, setPageError] = useState("");
+  const notifications = useNotificationManager();
+  const navigate = useNavigate();
+
 
 
   // =====================================================
@@ -70,42 +76,50 @@ export default function ChatPage() {
     setPageError
   });
 
+const {
+  selected,
+  setSelected,
+  setConversations,
+  users,
+  friends,
+  search,
+  setSearch,
+  loading,
+  modalOpen,
+  setModalOpen,
+  groupName,
+  setGroupName,
+  selectedFriendIds,
+  toggleSelectedFriend,
+  creating,
+  handleSelectConversation,
+  refreshConversations,
+  handleCreateGroup
+} = conversations;
 
-  const {
+useEffect(() => {
+  const incomingConversation =
+    location.state?.openConversation;
 
-    selected,
+  if (!incomingConversation?.id) return;
 
-    setSelected,
+  void refreshConversations(incomingConversation.id)
+    .catch((error) => {
+      setPageError(
+        error?.response?.data?.message ||
+        "Could not open this conversation."
+      );
+    });
 
-    setConversations,
-
-    users,
-
-    search,
-
-    setSearch,
-
-    loading,
-
-    modalOpen,
-
-    setModalOpen,
-
-    conversationName,
-
-    setConversationName,
-
-    memberId,
-
-    setMemberId,
-
-    creating,
-
-    handleSelectConversation,
-
-    handleCreateConversation
-
-  } = conversations;
+  navigate("/", {
+    replace: true,
+    state: null
+  });
+}, [
+  location.state,
+  refreshConversations,
+  navigate
+]);
 
 
   // =====================================================
@@ -419,28 +433,84 @@ export default function ChatPage() {
 
   );
 
+  const handleIncomingNotification = useCallback(
+  (notification) => {
+    notifications.handleIncomingNotification(notification);
+
+    // A group notification means the recipient has been
+    // added to a conversation. Refresh their sidebar.
+    if (
+      notification?.type === "GROUP_ADDED" ||
+      notification?.type === "GROUP_MEMBER_ADDED"
+    ) {
+      void refreshConversations().catch((error) => {
+        console.error(
+          "Could not refresh conversations:",
+          error
+        );
+      });
+    }
+  },
+  [
+    notifications.handleIncomingNotification,
+    refreshConversations
+  ]
+);
+
+
+const handleOpenNotification = useCallback(
+  (notification) => {
+    if (
+      (
+        notification.type === "GROUP_ADDED" ||
+        notification.type === "GROUP_MEMBER_ADDED"
+      ) &&
+      notification.resourceId
+    ) {
+      void refreshConversations(
+        notification.resourceId
+      ).catch((error) => {
+        setPageError(
+          error?.response?.data?.message ||
+          "Could not open the group conversation."
+        );
+      });
+    }
+
+    if (
+      notification.type === "FRIEND_REQUEST_RECEIVED" ||
+      notification.type === "FRIEND_REQUEST_ACCEPTED"
+    ) {
+      navigate("/friends");
+    }
+  },
+  [
+    refreshConversations,
+    setPageError,
+    navigate
+  ]
+);
+
 
   // =====================================================
   // 11. GLOBAL INBOX + PRESENCE WEBSOCKET
   // =====================================================
 
   const {
+  socketError: inboxSocketError
+} = useInboxSocket({
+  accessToken: auth.accessToken,
 
-    socketError: inboxSocketError
+  onInboxMessage: handleInboxMessage,
 
-  } = useInboxSocket({
+  onNotification: handleIncomingNotification,
 
-    accessToken: auth.accessToken,
+  conversationIds: presence.conversationIds,
 
-    onInboxMessage: handleInboxMessage,
+  onPresence: presence.handlePresenceEvent,
 
-    conversationIds: presence.conversationIds,
-
-    onPresence: presence.handlePresenceEvent,
-
-    onConnected: presence.refreshAll
-
-  });
+  onConnected: presence.refreshAll
+});
 
 
   // =====================================================
@@ -571,15 +641,20 @@ export default function ChatPage() {
 
             onLogout={logout}
 
+            onAccountSecurity={() => navigate("/account/security")}
+
             search={search}
 
             onSearch={setSearch}
 
             currentUserId={currentUserId}
+            onFindFriends={() => navigate("/friends")}
 
             presenceByConversation={
               presence.presenceByConversation
             }
+            notifications={notifications}
+            onOpenNotification={handleOpenNotification}
 
           />
 
@@ -631,7 +706,7 @@ export default function ChatPage() {
 
                 onBack={() => setSelected(null)}
 
-                canCall={call.canCall}
+                canCall={call.canCall && selected.canCall !== false}
 
                 callDisabledReason={call.callDisabledReason}
 
@@ -727,6 +802,7 @@ export default function ChatPage() {
                 value={messaging.draft}
 
                 onChange={messaging.setDraft}
+                canSend={selected.canSend !== false}
 
                 onSend={(event) =>
 
@@ -846,29 +922,17 @@ export default function ChatPage() {
 
       {/* CREATE CONVERSATION MODAL */}
 
-      <CreateConversationModal
-
-        open={modalOpen}
-
-        onClose={() => setModalOpen(false)}
-
-        name={conversationName}
-
-        onNameChange={setConversationName}
-
-        memberId={memberId}
-
-        onMemberChange={setMemberId}
-
-        users={users}
-
-        currentUserId={currentUserId}
-
-        busy={creating}
-
-        onSubmit={handleCreateConversation}
-
-      />
+      <CreateGroupModal
+  open={modalOpen}
+  onClose={() => setModalOpen(false)}
+  name={groupName}
+  onNameChange={setGroupName}
+  friends={friends}
+  selectedFriendIds={selectedFriendIds}
+  onToggleFriend={toggleSelectedFriend}
+  busy={creating}
+  onSubmit={handleCreateGroup}
+/>
 
 
       {/* LOADING */}

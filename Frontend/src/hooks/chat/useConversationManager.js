@@ -1,108 +1,175 @@
 import { useCallback, useEffect, useState } from "react";
+
 import {
-  addConversationMember,
-  createConversation,
-  fetchConversations,
-  fetchUsers
+  createGroupConversation,
+  fetchConversations
 } from "../../api/chatApi";
+
+import { fetchFriends } from "../../api/friendApi";
 import { getErrorMessage } from "../../api/client";
 
 export default function useConversationManager({ setPageError }) {
   const [conversations, setConversations] = useState([]);
+  const [friends, setFriends] = useState([]);
   const [users, setUsers] = useState([]);
+
   const [selected, setSelected] = useState(null);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+
   const [modalOpen, setModalOpen] = useState(false);
-  const [conversationName, setConversationName] = useState("");
-  const [memberId, setMemberId] = useState("");
+  const [groupName, setGroupName] = useState("");
+  const [selectedFriendIds, setSelectedFriendIds] = useState([]);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     let active = true;
+
     async function loadInitialData() {
       try {
-        const [conversationData, userData] = await Promise.all([
+        const [conversationData, friendData] = await Promise.all([
           fetchConversations(),
-          fetchUsers()
+          fetchFriends()
         ]);
+
         if (!active) return;
-        setConversations(conversationData.map((conversation) => ({
-          ...conversation,
-          unreadCount: Number(conversation.unreadCount || 0)
-        })));
-        setUsers(userData);
+
+        setConversations(
+          conversationData.map((conversation) => ({
+            ...conversation,
+            unreadCount: Number(conversation.unreadCount || 0)
+          }))
+        );
+
+        setFriends(friendData);
+        setUsers(friendData.map((item) => item.friend));
       } catch (error) {
-        if (active) setPageError(getErrorMessage(error));
+        if (active) {
+          setPageError(getErrorMessage(error));
+        }
       } finally {
         if (active) setLoading(false);
       }
     }
+
     void loadInitialData();
-    return () => { active = false; };
+
+    return () => {
+      active = false;
+    };
   }, [setPageError]);
 
   const handleSelectConversation = useCallback((conversation) => {
     setSelected(conversation);
-    setConversations((current) => current.map((item) =>
-      Number(item.id) === Number(conversation.id)
-        ? { ...item, unreadCount: 0 }
-        : item
-    ));
+
+    setConversations((current) =>
+      current.map((item) =>
+        Number(item.id) === Number(conversation.id)
+          ? { ...item, unreadCount: 0 }
+          : item
+      )
+    );
   }, []);
 
   const refreshConversations = useCallback(async (preferredId) => {
     const data = await fetchConversations();
-    setConversations((current) => data.map((conversation) => {
-      const existing = current.find((item) => Number(item.id) === Number(conversation.id));
-      return {
-        ...conversation,
-        unreadCount: Number(existing?.unreadCount ?? conversation.unreadCount ?? 0)
-      };
-    }));
+
+    setConversations((current) =>
+      data.map((conversation) => {
+        const existing = current.find(
+          (item) => Number(item.id) === Number(conversation.id)
+        );
+
+        return {
+          ...conversation,
+          unreadCount: Number(
+            existing?.unreadCount ??
+            conversation.unreadCount ??
+            0
+          )
+        };
+      })
+    );
+
     if (preferredId) {
-      const item = data.find((conversation) => Number(conversation.id) === Number(preferredId));
+      const item = data.find(
+        (conversation) =>
+          Number(conversation.id) === Number(preferredId)
+      );
+
       if (item) setSelected(item);
     }
   }, []);
 
-  const handleCreateConversation = useCallback(async (event) => {
+  const toggleSelectedFriend = useCallback((friendId) => {
+    const id = Number(friendId);
+
+    setSelectedFriendIds((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id]
+    );
+  }, []);
+
+  const handleCreateGroup = useCallback(async (event) => {
     event.preventDefault();
-    if (!conversationName.trim()) return;
+
+    if (!groupName.trim() || selectedFriendIds.length === 0) {
+      return;
+    }
+
     setCreating(true);
     setPageError("");
+
     try {
-      const created = await createConversation(conversationName.trim());
-      if (memberId) await addConversationMember(created.id, memberId);
-      setConversationName("");
-      setMemberId("");
+      const created = await createGroupConversation(
+        groupName.trim(),
+        selectedFriendIds
+      );
+
+      setGroupName("");
+      setSelectedFriendIds([]);
       setModalOpen(false);
+
       await refreshConversations(created.id);
     } catch (error) {
       setPageError(getErrorMessage(error));
     } finally {
       setCreating(false);
     }
-  }, [conversationName, memberId, refreshConversations, setPageError]);
+  }, [
+    groupName,
+    selectedFriendIds,
+    refreshConversations,
+    setPageError
+  ]);
 
   return {
     conversations,
     setConversations,
+    friends,
     users,
+
     selected,
     setSelected,
+
     search,
     setSearch,
     loading,
+
     modalOpen,
     setModalOpen,
-    conversationName,
-    setConversationName,
-    memberId,
-    setMemberId,
+
+    groupName,
+    setGroupName,
+
+    selectedFriendIds,
+    toggleSelectedFriend,
+
     creating,
+
     handleSelectConversation,
     refreshConversations,
-    handleCreateConversation
+    handleCreateGroup
   };
 }

@@ -7,7 +7,7 @@ import AuthSubmitButton from "../components/auth/AuthSubmitButton";
 import GoogleSignInButton from "../components/auth/GoogleSignInButton";
 import Alert from "../components/ui/Alert";
 
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import { getErrorMessage } from "../api/client";
 
 export default function RegisterPage() {

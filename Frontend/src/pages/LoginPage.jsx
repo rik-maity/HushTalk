@@ -7,7 +7,7 @@ import AuthSubmitButton from "../components/auth/AuthSubmitButton";
 import GoogleSignInButton from "../components/auth/GoogleSignInButton";
 import Alert from "../components/ui/Alert";
 
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import { getErrorMessage } from "../api/client";
 import { resendVerification } from "../api/authApi";
 
@@ -161,6 +161,16 @@ export default function LoginPage() {
           }
           placeholder="Your password"
         />
+
+<div className="flex justify-end">
+  <Link
+    to="/forgot-password"
+    className="text-sm font-semibold text-brand"
+  >
+    Forgot password?
+  </Link>
+</div>
+
 
         {error && <Alert>{error}</Alert>}
 
