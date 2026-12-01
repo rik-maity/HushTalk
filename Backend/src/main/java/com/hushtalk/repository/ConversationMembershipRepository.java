@@ -10,6 +10,8 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.repository.query.Param;
 
 public interface ConversationMembershipRepository
         extends JpaRepository<ConversationMembership, Long> {
@@ -80,4 +82,17 @@ public interface ConversationMembershipRepository
             @Param("conversationId") Long conversationId
     );
 
+    @Modifying
+    @Query(value = """
+        INSERT INTO conversation_memberships
+            (conversation_id, user_id, joined_at, role)
+        VALUES
+            (:conversationId, :userId, CURRENT_TIMESTAMP, 'MEMBER')
+        ON CONFLICT (conversation_id, user_id)
+        DO NOTHING
+        """, nativeQuery = true)
+    int insertMemberIfAbsent(
+            @Param("conversationId") Long conversationId,
+            @Param("userId") Long userId
+    );
 }

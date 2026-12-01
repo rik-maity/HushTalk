@@ -1,4 +1,9 @@
+
 package com.hushtalk.entity;
 
-public class FriendRequestStatus {
+public enum FriendRequestStatus {
+    PENDING,
+    ACCEPTED,
+    DECLINED,
+    CANCELLED
 }

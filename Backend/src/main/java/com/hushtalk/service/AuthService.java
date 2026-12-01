@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.UUID;
+import com.hushtalk.dto.ChangePasswordRequest;
 
 @Service
 public class AuthService {
@@ -249,6 +250,63 @@ public class AuthService {
                 "Bearer",
                 jwtService.getExpirationMs() / 1000,
                 refreshTokenService.getRefreshExpirationMs() / 1000
+        );
+    }
+
+    @Transactional
+    public void changePassword(
+            Long userId,
+            ChangePasswordRequest request
+    ) {
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "HushTalk account not found."
+                        )
+                );
+
+        // Google-only accounts do not have a local password.
+        if (user.getPassword() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "This account uses Google sign-in and does not have a local password."
+            );
+        }
+
+        // Verify the existing password.
+        if (!passwordEncoder.matches(
+                request.getCurrentPassword(),
+                user.getPassword()
+        )) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Current password is incorrect."
+            );
+        }
+
+        // Do not allow the same password again.
+        if (passwordEncoder.matches(
+                request.getNewPassword(),
+                user.getPassword()
+        )) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Your new password must be different from your current password."
+            );
+        }
+
+        user.setPassword(
+                passwordEncoder.encode(request.getNewPassword())
+        );
+
+        userRepository.save(user);
+
+        // Revoke all active refresh tokens for this user.
+        refreshTokenRepository.revokeAllActiveTokensByUserId(
+                user.getId(),
+                Instant.now()
         );
     }
 }

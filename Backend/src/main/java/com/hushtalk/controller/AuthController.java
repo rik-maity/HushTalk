@@ -57,20 +57,24 @@ public class AuthController {
         return googleAuthService.authenticate(request);
     }
 
+
     @PostMapping("/google/link")
     public ResponseEntity<Void> linkGoogle(
-            @RequestBody GoogleAuthRequest request,
+            @Valid @RequestBody GoogleAuthRequest request,
             Authentication authentication
     ) {
+
         Long userId = (Long) authentication.getPrincipal();
 
         googleAuthService.linkGoogleAccount(
                 userId,
-                request.getIdToken()
+                request.getIdToken(),
+                request.getCurrentPassword()
         );
 
         return ResponseEntity.noContent().build();
     }
+
 
     @PostMapping("/verify-email")
     public ResponseEntity<String> verifyEmail(
@@ -130,4 +134,21 @@ public class AuthController {
                 "Password has been reset successfully."
         );
     }
+
+
+    @PutMapping("/change-password")
+    public ResponseEntity<String> changePassword(
+            @Valid @RequestBody ChangePasswordRequest request,
+            Authentication authentication
+    ) {
+
+        Long userId = (Long) authentication.getPrincipal();
+
+        authService.changePassword(userId, request);
+
+        return ResponseEntity.ok(
+                "Password changed successfully. Please sign in again."
+        );
+    }
+
 }

@@ -17,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.List;
+import com.hushtalk.entity.ConversationType;
+import com.hushtalk.repository.FriendshipRepository;
 
 @Service
 public class MessageService {
@@ -26,19 +28,22 @@ public class MessageService {
     private final UserRepository userRepository;
     private final ConversationMembershipRepository membershipRepository;
     private final MessageReceiptService receiptService;
+    private final FriendshipRepository friendshipRepository;
 
     public MessageService(
             MessageRepository messageRepository,
             ConversationRepository conversationRepository,
             UserRepository userRepository,
             ConversationMembershipRepository membershipRepository,
-            MessageReceiptService receiptService
+            MessageReceiptService receiptService,
+            FriendshipRepository friendshipRepository
     ) {
         this.messageRepository = messageRepository;
         this.conversationRepository = conversationRepository;
         this.userRepository = userRepository;
         this.membershipRepository = membershipRepository;
         this.receiptService = receiptService;
+        this.friendshipRepository = friendshipRepository;
     }
 
     @Transactional
@@ -57,6 +62,21 @@ public class MessageService {
                         );
 
         verifyMembership(conversationId, userId);
+        if (conversation.getType() == ConversationType.DIRECT) {
+
+            Long lowId = conversation.getDirectUserLow().getId();
+            Long highId = conversation.getDirectUserHigh().getId();
+
+            boolean stillFriends =
+                    friendshipRepository
+                            .existsByUserLow_IdAndUserHigh_Id(lowId, highId);
+
+            if (!stillFriends) {
+                throw new AccessDeniedException(
+                        "You can no longer send messages because this user is not your friend"
+                );
+            }
+        }
 
         User sender = userRepository.findById(userId)
                 .orElseThrow(() ->

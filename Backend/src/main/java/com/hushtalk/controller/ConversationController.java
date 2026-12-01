@@ -1,18 +1,15 @@
-
 package com.hushtalk.controller;
 
-import com.hushtalk.dto.AddMemberRequest;
-import com.hushtalk.dto.ChangeMemberRoleRequest;
-import com.hushtalk.dto.ConversationRequest;
-import com.hushtalk.dto.ConversationResponse;
+import com.hushtalk.dto.*;
 import com.hushtalk.service.ConversationService;
+
 import jakarta.validation.Valid;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import com.hushtalk.dto.ConversationMemberResponse;
 
 @RestController
 @RequestMapping("/api/v1/conversations")
@@ -20,10 +17,13 @@ public class ConversationController {
 
     private final ConversationService conversationService;
 
-    public ConversationController(ConversationService conversationService) {
+    public ConversationController(
+            ConversationService conversationService
+    ) {
         this.conversationService = conversationService;
     }
 
+    // Legacy endpoint retained for compatibility.
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ConversationResponse createConversation(
@@ -38,6 +38,26 @@ public class ConversationController {
             @AuthenticationPrincipal Long userId
     ) {
         return conversationService.getAllConversations(userId);
+    }
+
+    @PostMapping("/direct/{friendId}")
+    public ConversationResponse getOrCreateDirectConversation(
+            @PathVariable Long friendId,
+            @AuthenticationPrincipal Long userId
+    ) {
+        return conversationService.getOrCreateDirectConversation(
+                userId,
+                friendId
+        );
+    }
+
+    @PostMapping("/groups")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ConversationResponse createGroup(
+            @Valid @RequestBody CreateGroupRequest request,
+            @AuthenticationPrincipal Long userId
+    ) {
+        return conversationService.createGroup(request, userId);
     }
 
     @GetMapping("/{id}/members")
@@ -62,11 +82,7 @@ public class ConversationController {
             @Valid @RequestBody ConversationRequest request,
             @AuthenticationPrincipal Long userId
     ) {
-        return conversationService.updateConversation(
-                id,
-                request,
-                userId
-        );
+        return conversationService.updateConversation(id, request, userId);
     }
 
     @PostMapping("/{id}/members")
@@ -86,11 +102,7 @@ public class ConversationController {
             @PathVariable Long targetUserId,
             @AuthenticationPrincipal Long userId
     ) {
-        conversationService.removeMember(
-                id,
-                targetUserId,
-                userId
-        );
+        conversationService.removeMember(id, targetUserId, userId);
     }
 
     @PutMapping("/{id}/members/{targetUserId}/role")
@@ -102,10 +114,7 @@ public class ConversationController {
             @AuthenticationPrincipal Long userId
     ) {
         conversationService.changeMemberRole(
-                id,
-                targetUserId,
-                request,
-                userId
+                id, targetUserId, request, userId
         );
     }
 

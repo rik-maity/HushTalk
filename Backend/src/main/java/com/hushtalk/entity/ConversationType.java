@@ -1,4 +1,6 @@
 package com.hushtalk.entity;
 
-public class ConversationType {
+public enum ConversationType {
+    DIRECT,
+    GROUP
 }

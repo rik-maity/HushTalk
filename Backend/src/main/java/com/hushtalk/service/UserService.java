@@ -1,11 +1,18 @@
+
 package com.hushtalk.service;
 
 import com.hushtalk.dto.UserRequest;
 import com.hushtalk.dto.UserResponse;
+import com.hushtalk.dto.PublicUserResponse;
+
 import com.hushtalk.entity.User;
+
 import com.hushtalk.exception.UserAlreadyExistsException;
 import com.hushtalk.exception.UserNotFoundException;
+
 import com.hushtalk.repository.UserRepository;
+
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,9 +64,11 @@ public class UserService {
 
         user.setUsername(username);
         user.setEmail(email);
+
         user.setPassword(
                 passwordEncoder.encode(request.getPassword())
         );
+
         user.setEmailVerified(false);
 
         User savedUser = userRepository.save(user);
@@ -73,19 +82,41 @@ public class UserService {
         );
     }
 
-    public List<UserResponse> getAllUsers() {
+    @Transactional(readOnly = true)
+    public List<PublicUserResponse> searchUsers(
+            String query,
+            Long currentUserId
+    ) {
 
-        return userRepository.findAll()
+        if (query == null || query.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Username search query is required."
+            );
+        }
+
+        String username = query.trim();
+
+        if (username.length() < 2) {
+            throw new IllegalArgumentException(
+                    "Enter at least 2 characters."
+            );
+        }
+
+        return userRepository
+                .findTop20ByUsernameStartingWithIgnoreCaseOrderByUsernameAsc(
+                        username,
+                        PageRequest.of(0, 20)
+                )
                 .stream()
-                .map(user -> new UserResponse(
-                        user.getId(),
-                        user.getUsername(),
-                        user.getEmail()
-                ))
+                .filter(user ->
+                        !user.getId().equals(currentUserId)
+                )
+                .map(this::toPublicResponse)
                 .toList();
     }
 
-    public UserResponse getUserById(Long id) {
+    @Transactional(readOnly = true)
+    public PublicUserResponse getPublicProfile(Long id) {
 
         User user = userRepository.findById(id)
                 .orElseThrow(() ->
@@ -94,10 +125,34 @@ public class UserService {
                         )
                 );
 
-        return new UserResponse(
+        return toPublicResponse(user);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PublicUserResponse> getPublicUsers() {
+
+        // Temporary compatibility for the existing chat UI.
+        // Never return email, password or authentication information.
+
+        return userRepository.findAll(
+                        PageRequest.of(
+                                0,
+                                50,
+                                org.springframework.data.domain.Sort
+                                        .by("username")
+                        )
+                )
+                .getContent()
+                .stream()
+                .map(this::toPublicResponse)
+                .toList();
+    }
+
+    private PublicUserResponse toPublicResponse(User user) {
+
+        return new PublicUserResponse(
                 user.getId(),
-                user.getUsername(),
-                user.getEmail()
+                user.getUsername()
         );
     }
 }

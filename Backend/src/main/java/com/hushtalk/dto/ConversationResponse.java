@@ -1,15 +1,33 @@
 package com.hushtalk.dto;
 
+import java.util.List;
+
 public class ConversationResponse {
 
-    private Long id;
-    private String name;
-    private Long createdBy;
+    private final Long id;
+    private final String name;
+    private final Long createdBy;
+    private final String type;
+    private final List<ConversationMemberResponse> members;
+    private final boolean canSend;
+    private final boolean canCall;
 
-    public ConversationResponse(Long id, String name, Long createdBy) {
+    public ConversationResponse(
+            Long id,
+            String name,
+            Long createdBy,
+            String type,
+            List<ConversationMemberResponse> members,
+            boolean canSend,
+            boolean canCall
+    ) {
         this.id = id;
         this.name = name;
         this.createdBy = createdBy;
+        this.type = type;
+        this.members = members;
+        this.canSend = canSend;
+        this.canCall = canCall;
     }
 
     public Long getId() {
@@ -22,5 +40,21 @@ public class ConversationResponse {
 
     public Long getCreatedBy() {
         return createdBy;
+    }
+
+    public String getType() {
+        return type;
+    }
+
+    public List<ConversationMemberResponse> getMembers() {
+        return members;
+    }
+
+    public boolean isCanSend() {
+        return canSend;
+    }
+
+    public boolean isCanCall() {
+        return canCall;
     }
 }

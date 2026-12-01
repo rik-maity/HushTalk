@@ -14,6 +14,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import com.hushtalk.entity.Conversation;
+import com.hushtalk.entity.ConversationType;
+import com.hushtalk.repository.ConversationRepository;
+import com.hushtalk.repository.FriendshipRepository;
+import org.springframework.security.access.AccessDeniedException;
+import java.util.Objects;
 
 @Service
 public class CallSignalingService {
@@ -30,13 +36,33 @@ public class CallSignalingService {
     // Tracks which call each user currently belongs to.
     private final Map<Long, UUID> activeCallByUser =
             new ConcurrentHashMap<>();
+    private final ConversationRepository conversationRepository;
+    private final FriendshipRepository friendshipRepository;
 
     public CallSignalingService(
             ConversationMembershipRepository membershipRepository,
-            SimpMessagingTemplate messagingTemplate
+            SimpMessagingTemplate messagingTemplate,
+            ConversationRepository conversationRepository,
+            FriendshipRepository friendshipRepository
     ) {
         this.membershipRepository = membershipRepository;
         this.messagingTemplate = messagingTemplate;
+        this.conversationRepository = conversationRepository;
+        this.friendshipRepository = friendshipRepository;
+    }
+    private void requireCurrentFriendship(CallSession session) {
+        Long lowId = Math.min(session.callerId, session.calleeId);
+        Long highId = Math.max(session.callerId, session.calleeId);
+
+        boolean friends =
+                friendshipRepository
+                        .existsByUserLow_IdAndUserHigh_Id(lowId, highId);
+
+        if (!friends) {
+            throw new AccessDeniedException(
+                    "The friendship is no longer active"
+            );
+        }
     }
 
     // =====================================================
@@ -54,6 +80,40 @@ public class CallSignalingService {
         if (callerId.equals(calleeId)) {
             throw new IllegalArgumentException(
                     "You cannot call yourself"
+            );
+        }
+
+        Conversation conversation =
+                conversationRepository.findById(conversationId)
+                        .orElseThrow(() ->
+                                new IllegalArgumentException(
+                                        "Conversation not found"
+                                )
+                        );
+
+        if (conversation.getType() != ConversationType.DIRECT) {
+            throw new IllegalArgumentException(
+                    "Calls are only available in direct conversations"
+            );
+        }
+
+        Long lowId = Math.min(callerId, calleeId);
+        Long highId = Math.max(callerId, calleeId);
+
+        if (!friendshipRepository
+                .existsByUserLow_IdAndUserHigh_Id(lowId, highId)) {
+            throw new AccessDeniedException(
+                    "You can only call friends"
+            );
+        }
+
+        if (!Objects.equals(
+                conversation.getDirectUserLow().getId(), lowId
+        ) || !Objects.equals(
+                conversation.getDirectUserHigh().getId(), highId
+        )) {
+            throw new AccessDeniedException(
+                    "The conversation does not belong to these users"
             );
         }
 
@@ -412,6 +472,8 @@ public class CallSignalingService {
                 )
         );
     }
+
+
 
     // =====================================================
     // 9. VALIDATION HELPERS

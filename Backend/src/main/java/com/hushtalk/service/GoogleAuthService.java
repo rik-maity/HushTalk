@@ -174,11 +174,42 @@ public class GoogleAuthService {
         return authService.createSession(savedUser);
     }
 
+
     @Transactional
     public void linkGoogleAccount(
             Long currentUserId,
-            String idToken
+            String idToken,
+            String currentPassword
     ) {
+
+        if (currentPassword == null || currentPassword.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Your current HushTalk password is required to link Google."
+            );
+        }
+
+        User currentUser = userRepository.findById(currentUserId)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "HushTalk account not found."
+                        )
+                );
+
+        // Require proof of possession of the existing HushTalk account.
+        if (currentUser.getPassword() == null ||
+                !passwordEncoder.matches(
+                        currentPassword,
+                        currentUser.getPassword()
+                )) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Current HushTalk password is incorrect or this account has no local password."
+            );
+        }
+
         GoogleIdToken.Payload payload = verifyGoogleToken(idToken);
 
         String subject = payload.getSubject();
@@ -193,26 +224,36 @@ public class GoogleAuthService {
             );
         }
 
+        // A Google identity can only belong to one HushTalk account.
         if (oauthAccountRepository.existsByProviderAndProviderSubject(
                 "GOOGLE",
                 subject
         )) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "This Google account is already linked."
+                    "This Google account is already linked to a HushTalk account."
             );
         }
 
-        User currentUser = userRepository.findById(currentUserId)
-                .orElseThrow(() ->
-                        new ResponseStatusException(
-                                HttpStatus.NOT_FOUND,
-                                "HushTalk account not found."
-                        )
-                );
+        // Only one Google identity per HushTalk account.
+        if (oauthAccountRepository.existsByUserIdAndProvider(
+                currentUserId,
+                "GOOGLE"
+        )) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "A Google account is already linked to this HushTalk account."
+            );
+        }
 
-        if (userRepository.findByEmailIgnoreCase(email)
-                .filter(existing -> !existing.getId().equals(currentUserId))
+        String normalizedEmail = email
+                .trim()
+                .toLowerCase(Locale.ROOT);
+
+        // Never link an email belonging to a different HushTalk user.
+        if (userRepository.findByEmailIgnoreCase(normalizedEmail)
+                .filter(existing ->
+                        !existing.getId().equals(currentUserId))
                 .isPresent()) {
 
             throw new ResponseStatusException(
@@ -226,7 +267,7 @@ public class GoogleAuthService {
         oauthAccount.setUser(currentUser);
         oauthAccount.setProvider("GOOGLE");
         oauthAccount.setProviderSubject(subject);
-        oauthAccount.setProviderEmail(email.toLowerCase(Locale.ROOT));
+        oauthAccount.setProviderEmail(normalizedEmail);
         oauthAccount.setEmailVerified(true);
 
         oauthAccountRepository.save(oauthAccount);

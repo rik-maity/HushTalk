@@ -25,15 +25,17 @@ public class FriendRequestService {
     private final FriendRequestRepository friendRequestRepository;
     private final FriendshipRepository friendshipRepository;
     private final UserRepository userRepository;
-
+    private final NotificationService notificationService;
     public FriendRequestService(
             FriendRequestRepository friendRequestRepository,
             FriendshipRepository friendshipRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            NotificationService notificationService
     ) {
         this.friendRequestRepository = friendRequestRepository;
         this.friendshipRepository = friendshipRepository;
         this.userRepository = userRepository;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -86,8 +88,16 @@ public class FriendRequestService {
 
         FriendRequest saved =
                 friendRequestRepository.save(request);
-
+        notificationService.createNotification(
+                recipientId,
+                requesterId,
+                "FRIEND_REQUEST_RECEIVED",
+                "New friend request",
+                requester.getUsername() + " sent you a friend request.",
+                saved.getId()
+        );
         return toResponse(saved);
+
     }
 
     @Transactional(readOnly = true)
@@ -179,6 +189,15 @@ public class FriendRequestService {
         FriendRequest saved =
                 friendRequestRepository.save(request);
 
+        notificationService.createNotification(
+                requester.getId(),
+                recipient.getId(),
+                "FRIEND_REQUEST_ACCEPTED",
+                "Friend request accepted",
+                recipient.getUsername() + " accepted your friend request.",
+                saved.getId()
+        );
+
         return toResponse(saved);
     }
 
@@ -201,11 +220,21 @@ public class FriendRequestService {
         request.setStatus(FriendRequestStatus.DECLINED);
         request.setRespondedAt(LocalDateTime.now());
 
-        return toResponse(
-                friendRequestRepository.save(request)
-        );
-    }
+        FriendRequest saved =
+                friendRequestRepository.save(request);
 
+        notificationService.createNotification(
+                request.getRequester().getId(),
+                currentUserId,
+                "FRIEND_REQUEST_DECLINED",
+                "Friend request declined",
+                request.getRecipient().getUsername()
+                        + " declined your friend request.",
+                saved.getId()
+        );
+
+        return toResponse(saved);
+    }
     @Transactional
     public void cancelRequest(
             Long requestId,

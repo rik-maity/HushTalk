@@ -13,15 +13,25 @@ public class Conversation {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false)
+    // GROUP conversations have a name. DIRECT conversations do not.
+    @Column(nullable = true, length = 100)
     private String name;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private ConversationType type = ConversationType.GROUP;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(
-            name = "created_by",
-            nullable = false
-    )
+    @JoinColumn(name = "created_by", nullable = false)
     private User createdBy;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "direct_user_low_id")
+    private User directUserLow;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "direct_user_high_id")
+    private User directUserHigh;
 
     @OneToMany(
             mappedBy = "conversation",
@@ -45,6 +55,14 @@ public class Conversation {
         this.name = name;
     }
 
+    public ConversationType getType() {
+        return type;
+    }
+
+    public void setType(ConversationType type) {
+        this.type = type;
+    }
+
     public User getCreatedBy() {
         return createdBy;
     }
@@ -53,13 +71,27 @@ public class Conversation {
         this.createdBy = createdBy;
     }
 
+    public User getDirectUserLow() {
+        return directUserLow;
+    }
+
+    public void setDirectUserLow(User directUserLow) {
+        this.directUserLow = directUserLow;
+    }
+
+    public User getDirectUserHigh() {
+        return directUserHigh;
+    }
+
+    public void setDirectUserHigh(User directUserHigh) {
+        this.directUserHigh = directUserHigh;
+    }
+
     public List<ConversationMembership> getMemberships() {
         return memberships;
     }
 
-    public void setMemberships(
-            List<ConversationMembership> memberships
-    ) {
+    public void setMemberships(List<ConversationMembership> memberships) {
         this.memberships = memberships;
     }
 }

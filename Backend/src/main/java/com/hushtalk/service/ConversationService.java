@@ -1,28 +1,18 @@
-
 package com.hushtalk.service;
 
-import com.hushtalk.dto.AddMemberRequest;
-import com.hushtalk.dto.ChangeMemberRoleRequest;
-import com.hushtalk.dto.ConversationRequest;
-import com.hushtalk.dto.ConversationResponse;
-import com.hushtalk.entity.Conversation;
-import com.hushtalk.entity.ConversationMembership;
-import com.hushtalk.entity.ConversationRole;
-import com.hushtalk.entity.User;
+import com.hushtalk.dto.*;
+import com.hushtalk.entity.*;
 import com.hushtalk.exception.ConversationNotFoundException;
 import com.hushtalk.exception.UserNotFoundException;
-import com.hushtalk.repository.ConversationCleanupRepository;
-import com.hushtalk.repository.ConversationMembershipRepository;
-import com.hushtalk.repository.ConversationRepository;
-import com.hushtalk.repository.UserRepository;
+import com.hushtalk.repository.*;
+
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.List;
-import com.hushtalk.dto.ConversationMemberResponse;
-import org.springframework.transaction.annotation.Transactional;
+import java.util.*;
 
 @Service
 public class ConversationService {
@@ -31,36 +21,172 @@ public class ConversationService {
     private final UserRepository userRepository;
     private final ConversationMembershipRepository membershipRepository;
     private final ConversationCleanupRepository cleanupRepository;
-
+    private final FriendshipRepository friendshipRepository;
+    private final NotificationService notificationService;
     public ConversationService(
             ConversationRepository conversationRepository,
             UserRepository userRepository,
             ConversationMembershipRepository membershipRepository,
-            ConversationCleanupRepository cleanupRepository
+            ConversationCleanupRepository cleanupRepository,
+            FriendshipRepository friendshipRepository,
+            NotificationService notificationService
     ) {
         this.conversationRepository = conversationRepository;
         this.userRepository = userRepository;
         this.membershipRepository = membershipRepository;
         this.cleanupRepository = cleanupRepository;
+        this.friendshipRepository = friendshipRepository;
+        this.notificationService = notificationService;
     }
-    @Transactional(readOnly = true)
-    public List<ConversationMemberResponse> getConversationMembers(
-            Long conversationId,
-            Long userId
+
+    // -----------------------------------------------------
+    // DIRECT CONVERSATIONS
+    // -----------------------------------------------------
+
+    @Transactional
+    public ConversationResponse getOrCreateDirectConversation(
+            Long currentUserId,
+            Long friendId
     ) {
+        if (currentUserId.equals(friendId)) {
+            throw new IllegalArgumentException(
+                    "You cannot create a conversation with yourself"
+            );
+        }
 
-        // Only existing conversation members can see the member list.
-        requireMembership(conversationId, userId);
+        User currentUser = findUser(currentUserId);
+        findUser(friendId);
 
-        return membershipRepository.findByConversationId(conversationId)
-                .stream()
-                .map(membership -> new ConversationMemberResponse(
-                        membership.getUser().getId(),
-                        membership.getUser().getUsername()
-                ))
-                .toList();
+        Long lowId = Math.min(currentUserId, friendId);
+        Long highId = Math.max(currentUserId, friendId);
+
+        requireFriendship(lowId, highId);
+
+        /*
+         * The database partial unique index protects this operation
+         * against concurrent requests from both users.
+         */
+        conversationRepository.insertDirectIfAbsent(
+                currentUserId,
+                lowId,
+                highId
+        );
+
+        Conversation conversation =
+                conversationRepository
+                        .findByDirectUserLow_IdAndDirectUserHigh_Id(
+                                lowId,
+                                highId
+                        )
+                        .orElseThrow(() ->
+                                new IllegalStateException(
+                                        "Could not retrieve direct conversation"
+                                )
+                        );
+
+        membershipRepository.insertMemberIfAbsent(
+                conversation.getId(),
+                lowId
+        );
+
+        membershipRepository.insertMemberIfAbsent(
+                conversation.getId(),
+                highId
+        );
+
+        return toResponse(conversation, currentUserId);
     }
 
+    // -----------------------------------------------------
+    // GROUP CONVERSATIONS
+    // -----------------------------------------------------
+
+    @Transactional
+    public ConversationResponse createGroup(
+            CreateGroupRequest request,
+            Long creatorId
+    ) {
+        User creator = findUser(creatorId);
+
+        if (request.getMemberIds() == null ||
+                request.getMemberIds().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Select at least one friend"
+            );
+        }
+
+        Set<Long> memberIds = new HashSet<>(request.getMemberIds());
+        memberIds.remove(creatorId);
+
+        if (memberIds.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "A group must contain at least one other member"
+            );
+        }
+
+        List<User> members = new ArrayList<>();
+
+        for (Long memberId : memberIds) {
+            User member = findUser(memberId);
+
+            Long lowId = Math.min(creatorId, memberId);
+            Long highId = Math.max(creatorId, memberId);
+
+            requireFriendship(lowId, highId);
+            members.add(member);
+        }
+
+        Conversation conversation = new Conversation();
+        conversation.setName(request.getName().trim());
+        conversation.setType(ConversationType.GROUP);
+        conversation.setCreatedBy(creator);
+
+        Conversation saved =
+                conversationRepository.saveAndFlush(conversation);
+
+        ConversationMembership ownerMembership =
+                new ConversationMembership();
+
+        ownerMembership.setConversation(saved);
+        ownerMembership.setUser(creator);
+        ownerMembership.setJoinedAt(LocalDateTime.now());
+        ownerMembership.setRole(ConversationRole.OWNER.name());
+
+        membershipRepository.save(ownerMembership);
+
+        for (User member : members) {
+            ConversationMembership membership =
+                    new ConversationMembership();
+
+            membership.setConversation(saved);
+            membership.setUser(member);
+            membership.setJoinedAt(LocalDateTime.now());
+            membership.setRole(ConversationRole.MEMBER.name());
+
+            membershipRepository.save(membership);
+
+            notificationService.createNotification(
+                    member.getId(),
+                    creatorId,
+                    "GROUP_ADDED",
+                    "Added to a group",
+                    creator.getUsername() + " added you to " +
+                            saved.getName() + ".",
+                    saved.getId()
+            );
+        }
+
+        return toResponse(saved, creatorId);
+    }
+
+    // -----------------------------------------------------
+    // LEGACY CREATE ENDPOINT
+    // -----------------------------------------------------
+
+    /*
+     * Retained for compatibility with existing clients.
+     * New frontend group creation should use createGroup().
+     */
     @Transactional
     public ConversationResponse createConversation(
             ConversationRequest request,
@@ -69,32 +195,35 @@ public class ConversationService {
         User user = findUser(userId);
 
         Conversation conversation = new Conversation();
-        conversation.setName(request.getName());
+        conversation.setName(request.getName().trim());
+        conversation.setType(ConversationType.GROUP);
         conversation.setCreatedBy(user);
 
-        Conversation savedConversation =
+        Conversation saved =
                 conversationRepository.save(conversation);
 
         ConversationMembership membership =
                 new ConversationMembership();
 
-        membership.setConversation(savedConversation);
+        membership.setConversation(saved);
         membership.setUser(user);
         membership.setJoinedAt(LocalDateTime.now());
         membership.setRole(ConversationRole.OWNER.name());
 
         membershipRepository.save(membership);
 
-        return toResponse(savedConversation);
+        return toResponse(saved, userId);
     }
+
+    // -----------------------------------------------------
+    // LIST / READ
+    // -----------------------------------------------------
 
     @Transactional(readOnly = true)
     public List<ConversationResponse> getAllConversations(Long userId) {
-
         return membershipRepository.findByUserId(userId)
                 .stream()
-                .map(membership ->
-                        toResponse(membership.getConversation()))
+                .map(m -> toResponse(m.getConversation(), userId))
                 .toList();
     }
 
@@ -103,14 +232,30 @@ public class ConversationService {
             Long conversationId,
             Long userId
     ) {
-        Conversation conversation = findConversation(conversationId);
-
         requireMembership(conversationId, userId);
-
-        return toResponse(conversation);
+        return toResponse(findConversation(conversationId), userId);
     }
 
-    // OWNER and ADMIN can update conversation details.
+    @Transactional(readOnly = true)
+    public List<ConversationMemberResponse> getConversationMembers(
+            Long conversationId,
+            Long userId
+    ) {
+        requireMembership(conversationId, userId);
+
+        return membershipRepository.findByConversationId(conversationId)
+                .stream()
+                .map(m -> new ConversationMemberResponse(
+                        m.getUser().getId(),
+                        m.getUser().getUsername()
+                ))
+                .toList();
+    }
+
+    // -----------------------------------------------------
+    // UPDATE GROUP
+    // -----------------------------------------------------
+
     @Transactional
     public ConversationResponse updateConversation(
             Long conversationId,
@@ -119,22 +264,27 @@ public class ConversationService {
     ) {
         Conversation conversation = findConversation(conversationId);
 
+        requireGroup(conversation);
         requireOwnerOrAdmin(conversationId, userId);
 
-        conversation.setName(request.getName());
+        conversation.setName(request.getName().trim());
 
-        return toResponse(conversation);
+        return toResponse(conversation, userId);
     }
 
-    // OWNER and ADMIN can add members.
-    // New members always enter with MEMBER role.
+    // -----------------------------------------------------
+    // ADD GROUP MEMBER
+    // -----------------------------------------------------
+
     @Transactional
     public void addMember(
             Long conversationId,
             AddMemberRequest request,
-            Long userId
+            Long requesterId
     ) {
-        requireOwnerOrAdmin(conversationId, userId);
+        Conversation conversation = findConversation(conversationId);
+        requireGroup(conversation);
+        requireOwnerOrAdmin(conversationId, requesterId);
 
         User newUser = findUser(request.getUserId());
 
@@ -147,25 +297,41 @@ public class ConversationService {
             );
         }
 
+        Long lowId = Math.min(requesterId, newUser.getId());
+        Long highId = Math.max(requesterId, newUser.getId());
+        requireFriendship(lowId, highId);
+
         ConversationMembership membership =
                 new ConversationMembership();
 
-        membership.setConversation(findConversation(conversationId));
+        membership.setConversation(conversation);
         membership.setUser(newUser);
         membership.setJoinedAt(LocalDateTime.now());
         membership.setRole(ConversationRole.MEMBER.name());
 
         membershipRepository.save(membership);
+        notificationService.createNotification(
+                newUser.getId(),
+                requesterId,
+                "GROUP_MEMBER_ADDED",
+                "Added to a group",
+                "You were added to " + conversation.getName() + ".",
+                conversationId
+        );
     }
 
-    // OWNER can remove ADMIN or MEMBER.
-    // ADMIN can remove MEMBER only.
+    // -----------------------------------------------------
+    // REMOVE GROUP MEMBER
+    // -----------------------------------------------------
+
     @Transactional
     public void removeMember(
             Long conversationId,
             Long targetUserId,
             Long requesterId
     ) {
+        requireGroup(findConversation(conversationId));
+
         ConversationMembership requester =
                 requireMembership(conversationId, requesterId);
 
@@ -182,14 +348,12 @@ public class ConversationService {
         }
 
         if (requesterRole == ConversationRole.OWNER) {
-
             membershipRepository.delete(target);
             return;
         }
 
         if (requesterRole == ConversationRole.ADMIN &&
                 targetRole == ConversationRole.MEMBER) {
-
             membershipRepository.delete(target);
             return;
         }
@@ -199,7 +363,10 @@ public class ConversationService {
         );
     }
 
-    // Only OWNER can promote MEMBER to ADMIN or demote ADMIN to MEMBER.
+    // -----------------------------------------------------
+    // CHANGE MEMBER ROLE
+    // -----------------------------------------------------
+
     @Transactional
     public void changeMemberRole(
             Long conversationId,
@@ -207,6 +374,8 @@ public class ConversationService {
             ChangeMemberRoleRequest request,
             Long requesterId
     ) {
+        requireGroup(findConversation(conversationId));
+
         requireRole(
                 conversationId,
                 requesterId,
@@ -222,60 +391,63 @@ public class ConversationService {
             requestedRole = ConversationRole.valueOf(
                     request.getRole().trim().toUpperCase()
             );
-        } catch (IllegalArgumentException exception) {
+        } catch (Exception exception) {
             throw new IllegalArgumentException(
                     "Invalid role. Allowed roles: ADMIN, MEMBER"
             );
         }
 
-        if (requestedRole == ConversationRole.OWNER) {
-            throw new IllegalArgumentException(
-                    "Ownership cannot be changed through this endpoint"
-            );
-        }
-
-        if (getRole(target) == ConversationRole.OWNER) {
+        if (requestedRole == ConversationRole.OWNER ||
+                getRole(target) == ConversationRole.OWNER) {
             throw new IllegalArgumentException(
                     "The owner's role cannot be changed"
             );
         }
 
         target.setRole(requestedRole.name());
-
         membershipRepository.save(target);
     }
 
-    // OWNER cannot leave until ownership is transferred or conversation deleted.
+    // -----------------------------------------------------
+    // LEAVE GROUP
+    // -----------------------------------------------------
+
     @Transactional
     public void leaveConversation(
             Long conversationId,
             Long userId
     ) {
+        requireGroup(findConversation(conversationId));
+
         ConversationMembership membership =
                 requireMembership(conversationId, userId);
 
         if (getRole(membership) == ConversationRole.OWNER) {
             throw new IllegalArgumentException(
-                    "Owner cannot leave. Transfer ownership or delete the conversation."
+                    "Owner cannot leave. Transfer ownership or delete the group."
             );
         }
 
         membershipRepository.delete(membership);
     }
 
-    // Only OWNER can delete a conversation.
+    // -----------------------------------------------------
+    // DELETE GROUP
+    // -----------------------------------------------------
+
     @Transactional
     public void deleteConversation(
             Long conversationId,
             Long userId
     ) {
+        Conversation conversation = findConversation(conversationId);
+        requireGroup(conversation);
+
         requireRole(
                 conversationId,
                 userId,
                 ConversationRole.OWNER
         );
-
-        Conversation conversation = findConversation(conversationId);
 
         cleanupRepository.clearMessageReplies(conversationId);
         cleanupRepository.deleteReactions(conversationId);
@@ -286,8 +458,28 @@ public class ConversationService {
         conversationRepository.delete(conversation);
     }
 
-    private User findUser(Long userId) {
+    // -----------------------------------------------------
+    // HELPERS
+    // -----------------------------------------------------
 
+    private void requireFriendship(Long lowId, Long highId) {
+        if (!friendshipRepository
+                .existsByUserLow_IdAndUserHigh_Id(lowId, highId)) {
+            throw new AccessDeniedException(
+                    "You can only start direct conversations with friends"
+            );
+        }
+    }
+
+    private void requireGroup(Conversation conversation) {
+        if (conversation.getType() != ConversationType.GROUP) {
+            throw new IllegalArgumentException(
+                    "This operation is only available for group conversations"
+            );
+        }
+    }
+
+    private User findUser(Long userId) {
         return userRepository.findById(userId)
                 .orElseThrow(() ->
                         new UserNotFoundException(
@@ -297,7 +489,6 @@ public class ConversationService {
     }
 
     private Conversation findConversation(Long conversationId) {
-
         return conversationRepository.findById(conversationId)
                 .orElseThrow(() ->
                         new ConversationNotFoundException(
@@ -311,10 +502,7 @@ public class ConversationService {
             Long userId
     ) {
         return membershipRepository
-                .findByConversationIdAndUserId(
-                        conversationId,
-                        userId
-                )
+                .findByConversationIdAndUserId(conversationId, userId)
                 .orElseThrow(() ->
                         new AccessDeniedException(
                                 "You are not a member of this conversation"
@@ -332,7 +520,6 @@ public class ConversationService {
 
         if (role != ConversationRole.OWNER &&
                 role != ConversationRole.ADMIN) {
-
             throw new AccessDeniedException(
                     "Only the owner or an admin can perform this action"
             );
@@ -344,11 +531,8 @@ public class ConversationService {
             Long userId,
             ConversationRole requiredRole
     ) {
-        ConversationRole role = getRole(
-                requireMembership(conversationId, userId)
-        );
-
-        if (role != requiredRole) {
+        if (getRole(requireMembership(conversationId, userId))
+                != requiredRole) {
             throw new AccessDeniedException(
                     "Only the " + requiredRole.name() +
                             " can perform this action"
@@ -363,7 +547,7 @@ public class ConversationService {
             return ConversationRole.valueOf(
                     membership.getRole().toUpperCase()
             );
-        } catch (IllegalArgumentException exception) {
+        } catch (Exception exception) {
             throw new IllegalStateException(
                     "Invalid conversation role in database",
                     exception
@@ -372,12 +556,50 @@ public class ConversationService {
     }
 
     private ConversationResponse toResponse(
-            Conversation conversation
+            Conversation conversation,
+            Long currentUserId
     ) {
+        List<ConversationMemberResponse> members =
+                membershipRepository.findByConversationId(conversation.getId())
+                        .stream()
+                        .map(m -> new ConversationMemberResponse(
+                                m.getUser().getId(),
+                                m.getUser().getUsername()
+                        ))
+                        .toList();
+
+        boolean canSend = true;
+        boolean canCall = false;
+        String displayName = conversation.getName();
+
+        if (conversation.getType() == ConversationType.DIRECT) {
+            Long lowId = conversation.getDirectUserLow().getId();
+            Long highId = conversation.getDirectUserHigh().getId();
+
+            Long peerId = currentUserId.equals(lowId) ? highId : lowId;
+
+            displayName = members.stream()
+                    .filter(m -> m.getId().equals(peerId))
+                    .map(ConversationMemberResponse::getUsername)
+                    .findFirst()
+                    .orElse("Direct conversation");
+
+            boolean friends = friendshipRepository
+                    .existsByUserLow_IdAndUserHigh_Id(lowId, highId);
+
+            // Removing a friend preserves history but makes the chat read-only.
+            canSend = friends;
+            canCall = friends;
+        }
+
         return new ConversationResponse(
                 conversation.getId(),
-                conversation.getName(),
-                conversation.getCreatedBy().getId()
+                displayName,
+                conversation.getCreatedBy().getId(),
+                conversation.getType().name(),
+                members,
+                canSend,
+                canCall
         );
     }
 }
