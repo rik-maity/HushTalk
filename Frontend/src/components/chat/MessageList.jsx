@@ -1,4 +1,3 @@
-
 import { MessageCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 
@@ -9,7 +8,8 @@ export default function MessageList({
   currentUserId,
   getSenderName,
   onReply,
-  onToggleReaction
+  onToggleReaction,
+  onDeleteMedia
 }) {
   const bottomRef = useRef(null);
 
@@ -31,11 +31,15 @@ export default function MessageList({
         <MessageBubble
           key={message.id}
           message={message}
-          mine={message.senderId === currentUserId}
+          mine={
+            Number(message.senderId) ===
+            Number(currentUserId)
+          }
           senderName={getSenderName}
           currentUserId={currentUserId}
           onReply={onReply}
           onToggleReaction={onToggleReaction}
+          onDeleteMedia={onDeleteMedia}
         />
       ))}
 

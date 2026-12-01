@@ -155,3 +155,58 @@ export async function createGroupConversation(name, memberIds) {
 
   return data;
 }
+
+// --------------------
+// Media sharing
+// --------------------
+
+export async function uploadMediaMessage(
+  conversationId,
+  { content, replyToMessageId, files },
+  onUploadProgress
+) {
+  const formData = new FormData();
+
+  formData.append("content", content ?? "");
+
+  if (replyToMessageId != null) {
+    formData.append(
+      "replyToMessageId",
+      String(replyToMessageId)
+    );
+  }
+
+  files.forEach((file) => {
+    formData.append("files", file);
+  });
+
+  const { data } = await api.post(
+  `/api/v1/conversations/${conversationId}/messages/media`,
+  formData,
+  {
+    headers: {
+      "Content-Type": null
+    },
+
+    onUploadProgress: (event) => {
+      if (!event.total) return;
+
+      const percentage = Math.round(
+        (event.loaded * 100) / event.total
+      );
+
+      onUploadProgress?.(percentage);
+    }
+  }
+);
+
+  return data;
+}
+
+export async function deleteMedia(mediaId) {
+  const { data } = await api.delete(
+    `/api/v1/media/${mediaId}`
+  );
+
+  return data;
+}

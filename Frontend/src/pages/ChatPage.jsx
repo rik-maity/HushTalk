@@ -780,57 +780,40 @@ const handleOpenNotification = useCallback(
 
               {/* MESSAGE LIST */}
 
-              <MessageList
+<MessageList
+  messages={messaging.messages}
+  currentUserId={currentUserId}
+  getSenderName={senderName}
+  onReply={messaging.setReplyingTo}
+  onToggleReaction={messaging.handleToggleReaction}
+  onDeleteMedia={messaging.handleDeleteMedia}
+/>
 
-                messages={messaging.messages}
+{/* MESSAGE COMPOSER */}
 
-                currentUserId={currentUserId}
-
-                getSenderName={senderName}
-
-                onReply={messaging.setReplyingTo}
-
-                onToggleReaction={messaging.handleToggleReaction}
-
-              />
-
-
-              {/* MESSAGE COMPOSER */}
-
-              <MessageComposer
-
-                value={messaging.draft}
-
-                onChange={messaging.setDraft}
-                canSend={selected.canSend !== false}
-
-                onSend={(event) =>
-
-                  messaging.handleSendMessage(
-
-                    event,
-
-                    publishMessage,
-
-                    connected,
-
-                    handleTypingChange
-
-                  )
-
-                }
-
-                connected={connected}
-
-                replyingTo={messaging.replyingTo}
-
-                getSenderName={senderName}
-
-                onCancelReply={() => messaging.setReplyingTo(null)}
-
-                onTypingChange={handleTypingChange}
-
-              />
+<MessageComposer
+  value={messaging.draft}
+  onChange={messaging.setDraft}
+  canSend={selected.canSend !== false}
+  onSend={(event, files) =>
+    messaging.handleSendMessage(
+      event,
+      publishMessage,
+      connected,
+      handleTypingChange,
+      files
+    )
+  }
+  connected={connected}
+  replyingTo={messaging.replyingTo}
+  getSenderName={senderName}
+  onCancelReply={() =>
+    messaging.setReplyingTo(null)
+  }
+  onTypingChange={handleTypingChange}
+  uploading={messaging.uploading}
+  uploadProgress={messaging.uploadProgress}
+/>
 
             </>
 
