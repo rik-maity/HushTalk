@@ -23,13 +23,20 @@ public class ConversationService {
     private final ConversationCleanupRepository cleanupRepository;
     private final FriendshipRepository friendshipRepository;
     private final NotificationService notificationService;
+    private final MessageRepository messageRepository;
+    private final MessageReceiptRepository messageReceiptRepository;
+    private final MediaMetadataRepository mediaMetadataRepository;
+
     public ConversationService(
             ConversationRepository conversationRepository,
             UserRepository userRepository,
             ConversationMembershipRepository membershipRepository,
             ConversationCleanupRepository cleanupRepository,
             FriendshipRepository friendshipRepository,
-            NotificationService notificationService
+            NotificationService notificationService,
+            MessageRepository messageRepository,
+            MessageReceiptRepository messageReceiptRepository,
+            MediaMetadataRepository mediaMetadataRepository
     ) {
         this.conversationRepository = conversationRepository;
         this.userRepository = userRepository;
@@ -37,6 +44,9 @@ public class ConversationService {
         this.cleanupRepository = cleanupRepository;
         this.friendshipRepository = friendshipRepository;
         this.notificationService = notificationService;
+        this.messageRepository = messageRepository;
+        this.messageReceiptRepository = messageReceiptRepository;
+        this.mediaMetadataRepository = mediaMetadataRepository;
     }
 
     // -----------------------------------------------------
@@ -555,12 +565,15 @@ public class ConversationService {
         }
     }
 
+
     private ConversationResponse toResponse(
             Conversation conversation,
             Long currentUserId
     ) {
         List<ConversationMemberResponse> members =
-                membershipRepository.findByConversationId(conversation.getId())
+                membershipRepository.findByConversationId(
+                                conversation.getId()
+                        )
                         .stream()
                         .map(m -> new ConversationMemberResponse(
                                 m.getUser().getId(),
@@ -573,10 +586,13 @@ public class ConversationService {
         String displayName = conversation.getName();
 
         if (conversation.getType() == ConversationType.DIRECT) {
+
             Long lowId = conversation.getDirectUserLow().getId();
             Long highId = conversation.getDirectUserHigh().getId();
 
-            Long peerId = currentUserId.equals(lowId) ? highId : lowId;
+            Long peerId = currentUserId.equals(lowId)
+                    ? highId
+                    : lowId;
 
             displayName = members.stream()
                     .filter(m -> m.getId().equals(peerId))
@@ -584,13 +600,42 @@ public class ConversationService {
                     .findFirst()
                     .orElse("Direct conversation");
 
-            boolean friends = friendshipRepository
-                    .existsByUserLow_IdAndUserHigh_Id(lowId, highId);
+            boolean friends =
+                    friendshipRepository
+                            .existsByUserLow_IdAndUserHigh_Id(
+                                    lowId,
+                                    highId
+                            );
 
-            // Removing a friend preserves history but makes the chat read-only.
             canSend = friends;
             canCall = friends;
         }
+
+        // Latest message preview.
+        MessagePreviewResponse lastMessage =
+                messageRepository
+                        .findTopByConversation_IdOrderByCreatedAtDescIdDesc(
+                                conversation.getId()
+                        )
+                        .map(message -> new MessagePreviewResponse(
+                                message.getId(),
+                                message.getSender().getId(),
+                                message.getContent(),
+                                message.getCreatedAt(),
+                                mediaMetadataRepository.existsByMessageId(
+                                        message.getId()
+                                )
+                        ))
+                        .orElse(null);
+
+        // Unread messages are based on the current user's receipts.
+        long unreadCount =
+                messageReceiptRepository
+                        .countByUser_IdAndMessage_Conversation_IdAndStatusNot(
+                                currentUserId,
+                                conversation.getId(),
+                                MessageReceiptStatus.READ
+                        );
 
         return new ConversationResponse(
                 conversation.getId(),
@@ -599,7 +644,9 @@ public class ConversationService {
                 conversation.getType().name(),
                 members,
                 canSend,
-                canCall
+                canCall,
+                lastMessage,
+                unreadCount
         );
     }
 }

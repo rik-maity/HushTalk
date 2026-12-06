@@ -1,6 +1,6 @@
-
 package com.hushtalk.websocket;
 
+import com.hushtalk.service.CallSignalingService;
 import com.hushtalk.service.PresenceService;
 
 import org.slf4j.Logger;
@@ -22,18 +22,15 @@ public class WebSocketLifecycleListener {
             LoggerFactory.getLogger(WebSocketLifecycleListener.class);
 
     private final PresenceService presenceService;
-
+    private final CallSignalingService callSignalingService;
 
     public WebSocketLifecycleListener(
-            PresenceService presenceService
+            PresenceService presenceService,
+            CallSignalingService callSignalingService
     ) {
         this.presenceService = presenceService;
+        this.callSignalingService = callSignalingService;
     }
-
-
-    // =====================================================
-    // 1. SUCCESSFUL CONNECTION
-    // =====================================================
 
     @EventListener
     public void handleSessionConnected(SessionConnectedEvent event) {
@@ -41,11 +38,9 @@ public class WebSocketLifecycleListener {
         Principal principal = event.getUser();
 
         if (principal == null) {
-
             logger.warn(
                     "WebSocket connected without authenticated principal"
             );
-
             return;
         }
 
@@ -54,94 +49,81 @@ public class WebSocketLifecycleListener {
                 .getSessionId();
 
         if (sessionId == null) {
-
             logger.warn(
                     "WebSocket connected without session ID"
             );
-
             return;
         }
 
-        Long userId;
-
         try {
+            Long userId = Long.parseLong(principal.getName());
 
-            userId = Long.parseLong(principal.getName());
+            presenceService.onUserConnected(
+                    userId,
+                    sessionId
+            );
+            callSignalingService.onUserConnected(userId);
+
+            logger.debug(
+                    "WebSocket session established | User: {} | Session: {}",
+                    userId,
+                    sessionId
+            );
 
         } catch (NumberFormatException exception) {
-
             logger.error(
                     "Invalid WebSocket principal: {}",
                     principal.getName()
             );
-
-            return;
         }
-
-        presenceService.onUserConnected(
-                userId,
-                sessionId
-        );
-
-        logger.info(
-                "WebSocket session established | User: {} | Session: {}",
-                userId,
-                sessionId
-        );
     }
-
-
-    // =====================================================
-    // 2. DISCONNECTION
-    // =====================================================
 
     @EventListener
     public void handleSessionDisconnect(SessionDisconnectEvent event) {
 
         Principal principal = event.getUser();
 
-        if (principal == null) {
-
-            logger.warn(
-                    "WebSocket disconnected without authenticated principal | Session: {}",
-                    event.getSessionId()
-            );
-
-            return;
-        }
-
-        String sessionId = event.getSessionId();
-
-        if (sessionId == null) {
+        if (principal == null || event.getSessionId() == null) {
             return;
         }
 
         Long userId;
 
         try {
-
             userId = Long.parseLong(principal.getName());
-
         } catch (NumberFormatException exception) {
-
             logger.error(
                     "Invalid WebSocket principal during disconnect: {}",
                     principal.getName()
             );
-
             return;
         }
 
         presenceService.onUserDisconnected(
                 userId,
-                sessionId
+                event.getSessionId()
         );
 
-        logger.info(
+        // One tab disconnecting must not end a call if another
+        // tab/device still has an active Redis session.
+        try {
+            if (presenceService.getRedisActiveSessionCount(userId) == 0) {
+                callSignalingService.endForDisconnectedUser(userId);
+            }
+        } catch (RuntimeException exception) {
+            // Redis being unavailable does not prove that the user is offline.
+            logger.warn(
+                    "Could not verify remaining sessions after disconnect; "
+                            + "leaving call state unchanged for user {}",
+                    userId,
+                    exception
+            );
+        }
+
+        logger.debug(
                 "WebSocket session closed | User: {} | Session: {}",
                 userId,
-                sessionId
+                event.getSessionId()
         );
     }
-
 }

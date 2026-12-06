@@ -166,7 +166,6 @@ public class PresenceService implements DisposableBean {
         }
     }
 
-
     // =====================================================
     // 2. USER DISCONNECTED
     // =====================================================
@@ -211,7 +210,7 @@ public class PresenceService implements DisposableBean {
                 state.pendingOfflineTask.cancel(false);
             }
 
-            logger.info(
+            logger.debug(
                     "Final session disconnected | User: {} | Grace period: {} ms",
                     userId,
                     disconnectGracePeriodMs
@@ -261,7 +260,7 @@ public class PresenceService implements DisposableBean {
             );
 
             if (!completed) {
-                logger.info(
+                logger.debug(
                         "Offline transition cancelled or superseded | User: {}",
                         userId
                 );
@@ -430,6 +429,10 @@ public class PresenceService implements DisposableBean {
     public int getTotalActiveSessionCount() {
 
         return sessionTracker.getTotalActiveSessionCount();
+    }
+
+    public long getRedisActiveSessionCount(Long userId) {
+        return redisPresenceStore.getActiveSessionCount(userId);
     }
 
 

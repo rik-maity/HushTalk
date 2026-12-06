@@ -43,7 +43,7 @@ public class JwtStompInterceptor implements ChannelInterceptor {
 
     private static final Pattern CALL_SEND_DESTINATION =
             Pattern.compile(
-                    "^/app/calls/(?:initiate|[0-9a-fA-F-]{36}/(?:accept|reject|end|offer|answer|ice))$"
+                    "^/app/calls/(?:initiate|[0-9a-fA-F-]{36}/(?:accept|reject|end|offer|answer|ice|state|sync))$"
             );
 
     public JwtStompInterceptor(
@@ -142,7 +142,9 @@ public class JwtStompInterceptor implements ChannelInterceptor {
         if (StompCommand.SUBSCRIBE.equals(command)) {
             if ("/user/queue/inbox".equals(destination)
                     || "/user/queue/notifications".equals(destination)
-                    || "/user/queue/calls".equals(destination)) {
+                    || "/user/queue/calls".equals(destination)
+                    || "/user/queue/friendships".equals(destination)
+            ) {
                 return message;
             }
         }
@@ -171,7 +173,8 @@ public class JwtStompInterceptor implements ChannelInterceptor {
             validateConversationAccess(
                     message,
                     conversationId,
-                    userId
+                    userId,
+                    true
             );
 
             return message;
@@ -195,17 +198,20 @@ public class JwtStompInterceptor implements ChannelInterceptor {
             validateConversationAccess(
                     message,
                     conversationId,
-                    userId
+                    userId,
+                    false
             );
         }
 
         return message;
     }
 
+
     private void validateConversationAccess(
             Message<?> message,
             Long conversationId,
-            Long userId
+            Long userId,
+            boolean requireActiveFriendship
     ) {
         boolean isMember =
                 membershipRepository.existsByConversationIdAndUserId(
@@ -220,6 +226,13 @@ public class JwtStompInterceptor implements ChannelInterceptor {
             );
         }
 
+        if (!requireActiveFriendship) {
+            // Existing members can continue subscribing to their
+            // conversation even after a friendship is removed.
+            // This allows read-only history and presence updates.
+            return;
+        }
+
         Conversation conversation =
                 conversationRepository.findById(conversationId)
                         .orElseThrow(() ->
@@ -230,6 +243,7 @@ public class JwtStompInterceptor implements ChannelInterceptor {
                         );
 
         if (conversation.getType() == ConversationType.DIRECT) {
+
             Long lowId = conversation.getDirectUserLow().getId();
             Long highId = conversation.getDirectUserHigh().getId();
 

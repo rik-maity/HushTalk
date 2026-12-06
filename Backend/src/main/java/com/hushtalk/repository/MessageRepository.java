@@ -1,7 +1,7 @@
-
 package com.hushtalk.repository;
 
 import com.hushtalk.entity.Message;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -15,13 +15,23 @@ import java.util.Optional;
 public interface MessageRepository
         extends JpaRepository<Message, Long> {
 
-    Page<Message> findByConversationIdOrderByCreatedAtDesc(
+    Page<Message> findByConversationIdOrderByCreatedAtDescIdDesc(
             Long conversationId,
             Pageable pageable
     );
 
     Optional<Message> findByIdAndConversationId(
             Long messageId,
+            Long conversationId
+    );
+
+    Optional<Message> findBySender_IdAndClientMessageId(
+            Long senderId,
+            String clientMessageId
+    );
+
+    Optional<Message>
+    findTopByConversation_IdOrderByCreatedAtDescIdDesc(
             Long conversationId
     );
 

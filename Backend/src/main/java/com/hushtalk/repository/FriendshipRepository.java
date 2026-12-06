@@ -9,6 +9,8 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 
 public interface FriendshipRepository
         extends JpaRepository<Friendship, Long> {
@@ -34,5 +36,17 @@ public interface FriendshipRepository
     """)
     List<Friendship> findAllForUser(
             @Param("userId") Long userId
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT friendship
+        FROM Friendship friendship
+        WHERE friendship.userLow.id = :userLowId
+          AND friendship.userHigh.id = :userHighId
+        """)
+    Optional<Friendship> findByUserPairForUpdate(
+            @Param("userLowId") Long userLowId,
+            @Param("userHighId") Long userHighId
     );
 }

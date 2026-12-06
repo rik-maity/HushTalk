@@ -6,6 +6,7 @@ import com.hushtalk.entity.*;
 import com.hushtalk.exception.ConversationNotFoundException;
 import com.hushtalk.exception.UserNotFoundException;
 import com.hushtalk.repository.*;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -17,9 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.List;
-import com.hushtalk.entity.ConversationType;
-import com.hushtalk.repository.FriendshipRepository;
-import com.hushtalk.dto.MediaAttachmentResponse;
+import java.util.Objects;
 
 @Service
 public class MessageService {
@@ -52,12 +51,18 @@ public class MessageService {
         this.mediaMetadataRepository = mediaMetadataRepository;
         this.cloudinaryService = cloudinaryService;
     }
+
+    // =====================================================
+    // 1. CREATE MESSAGE
+    // =====================================================
+
     @Transactional
     public MessageResponse createMessage(
             Long conversationId,
             MessageRequest request,
             Long userId
     ) {
+
         Conversation conversation =
                 conversationRepository.findById(conversationId)
                         .orElseThrow(() ->
@@ -68,6 +73,77 @@ public class MessageService {
                         );
 
         verifyMembership(conversationId, userId);
+
+        // Serialize idempotent sends from the same user.
+// This makes the subsequent clientMessageId lookup safe
+// against concurrent requests.
+        User sender;
+
+        if (request.getClientMessageId() != null) {
+            sender = userRepository.findByIdForUpdate(userId)
+                    .orElseThrow(() ->
+                            new UserNotFoundException(
+                                    "User not found with id: " + userId
+                            )
+                    );
+        } else {
+            sender = userRepository.findById(userId)
+                    .orElseThrow(() ->
+                            new UserNotFoundException(
+                                    "User not found with id: " + userId
+                            )
+                    );
+        }
+
+        String normalizedContent = request.getContent().trim();
+
+        // -------------------------------------------------
+        // IDEMPOTENCY CHECK
+        // -------------------------------------------------
+
+        if (request.getClientMessageId() != null) {
+
+            var existingMessage =
+                    messageRepository
+                            .findBySender_IdAndClientMessageId(
+                                    userId,
+                                    request.getClientMessageId()
+                            );
+
+            if (existingMessage.isPresent()) {
+
+                Message previous = existingMessage.get();
+
+                boolean sameRequest =
+                        Objects.equals(
+                                previous.getConversation().getId(),
+                                conversationId
+                        )
+                                && Objects.equals(
+                                previous.getContent(),
+                                normalizedContent
+                        )
+                                && Objects.equals(
+                                previous.getReplyToMessage() == null
+                                        ? null
+                                        : previous.getReplyToMessage().getId(),
+                                request.getReplyToMessageId()
+                        );
+
+                if (!sameRequest) {
+                    throw new IllegalArgumentException(
+                            "This client message ID was already used for a different message"
+                    );
+                }
+
+                return toResponse(previous);
+            }
+        }
+
+        // -------------------------------------------------
+        // FRIENDSHIP VALIDATION
+        // -------------------------------------------------
+
         if (conversation.getType() == ConversationType.DIRECT) {
 
             Long lowId = conversation.getDirectUserLow().getId();
@@ -75,7 +151,8 @@ public class MessageService {
 
             boolean stillFriends =
                     friendshipRepository
-                            .existsByUserLow_IdAndUserHigh_Id(lowId, highId);
+                            .findByUserPairForUpdate(lowId, highId)
+                            .isPresent();
 
             if (!stillFriends) {
                 throw new AccessDeniedException(
@@ -84,19 +161,24 @@ public class MessageService {
             }
         }
 
-        User sender = userRepository.findById(userId)
-                .orElseThrow(() ->
-                        new UserNotFoundException(
-                                "User not found with id: " + userId
-                        )
-                );
+        // -------------------------------------------------
+        // SENDER
+        // -------------------------------------------------
+        // -------------------------------------------------
+        // CREATE MESSAGE
+        // -------------------------------------------------
 
         Message message = new Message();
 
         message.setConversation(conversation);
         message.setSender(sender);
-        message.setContent(request.getContent().trim());
+        message.setContent(normalizedContent);
         message.setCreatedAt(LocalDateTime.now());
+        message.setClientMessageId(request.getClientMessageId());
+
+        // -------------------------------------------------
+        // REPLY
+        // -------------------------------------------------
 
         if (request.getReplyToMessageId() != null) {
 
@@ -113,6 +195,10 @@ public class MessageService {
             message.setReplyToMessage(replyToMessage);
         }
 
+        // -------------------------------------------------
+        // PERSIST
+        // -------------------------------------------------
+
         Message savedMessage = messageRepository.save(message);
 
         // Create one pending receipt for every recipient.
@@ -124,21 +210,93 @@ public class MessageService {
         return toResponse(savedMessage);
     }
 
+    // =====================================================
+    // 2. RECOVER EXISTING MESSAGE AFTER DUPLICATE KEY RACE
+    // =====================================================
+
+    @Transactional(readOnly = true)
+    public MessageResponse findExistingClientMessage(
+            Long conversationId,
+            MessageRequest request,
+            Long userId
+    ) {
+
+        if (request == null
+                || request.getClientMessageId() == null) {
+            return null;
+        }
+
+        verifyMembership(conversationId, userId);
+
+        User sender;
+
+        if (request.getClientMessageId() != null) {
+            sender = userRepository.findByIdForUpdate(userId)
+                    .orElseThrow(() ->
+                            new UserNotFoundException(
+                                    "User not found with id: " + userId
+                            )
+                    );
+        } else {
+            sender = userRepository.findById(userId)
+                    .orElseThrow(() ->
+                            new UserNotFoundException(
+                                    "User not found with id: " + userId
+                            )
+                    );
+        }
+
+        String normalizedContent = request.getContent().trim();
+
+        return messageRepository
+                .findBySender_IdAndClientMessageId(
+                        userId,
+                        request.getClientMessageId()
+                )
+                .filter(message ->
+                        Objects.equals(
+                                message.getConversation().getId(),
+                                conversationId
+                        )
+                                && Objects.equals(
+                                message.getContent(),
+                                normalizedContent
+                        )
+                                && Objects.equals(
+                                message.getReplyToMessage() == null
+                                        ? null
+                                        : message.getReplyToMessage().getId(),
+                                request.getReplyToMessageId()
+                        )
+                )
+                .map(this::toResponse)
+                .orElse(null);
+    }
+
+    // =====================================================
+    // 3. OFFSET PAGINATION
+    // =====================================================
+
     @Transactional(readOnly = true)
     public Page<MessageResponse> getMessages(
             Long conversationId,
             Pageable pageable,
             Long userId
     ) {
+
         verifyMembership(conversationId, userId);
 
         return messageRepository
-                .findByConversationIdOrderByCreatedAtDesc(
+                .findByConversationIdOrderByCreatedAtDescIdDesc(
                         conversationId,
                         pageable
                 )
                 .map(this::toResponse);
     }
+
+    // =====================================================
+    // 4. CURSOR PAGINATION
+    // =====================================================
 
     @Transactional(readOnly = true)
     public MessagePageResponse getMessagesByCursor(
@@ -147,6 +305,7 @@ public class MessageService {
             int limit,
             Long userId
     ) {
+
         verifyMembership(conversationId, userId);
 
         if (limit < 1 || limit > 100) {
@@ -207,10 +366,15 @@ public class MessageService {
         );
     }
 
+    // =====================================================
+    // 5. MEMBERSHIP VALIDATION
+    // =====================================================
+
     private void verifyMembership(
             Long conversationId,
             Long userId
     ) {
+
         if (!conversationRepository.existsById(conversationId)) {
             throw new ConversationNotFoundException(
                     "Conversation not found with id: " + conversationId
@@ -230,10 +394,15 @@ public class MessageService {
         }
     }
 
+    // =====================================================
+    // 6. CURSOR ENCODING
+    // =====================================================
+
     private String encodeCursor(
             LocalDateTime createdAt,
             Long messageId
     ) {
+
         String raw = createdAt + "|" + messageId;
 
         return Base64.getUrlEncoder()
@@ -246,6 +415,7 @@ public class MessageService {
     private MessageCursor decodeCursor(String cursor) {
 
         try {
+
             byte[] decoded = Base64.getUrlDecoder().decode(cursor);
 
             String raw = new String(
@@ -270,6 +440,7 @@ public class MessageService {
             return new MessageCursor(createdAt, messageId);
 
         } catch (Exception exception) {
+
             throw new IllegalArgumentException(
                     "Invalid cursor",
                     exception
@@ -277,6 +448,11 @@ public class MessageService {
         }
     }
 
+    // =====================================================
+    // 7. MESSAGE RESPONSE
+    // =====================================================
+
+    @Transactional(readOnly = true)
     public MessageResponse toResponse(Message message) {
 
         Message reply = message.getReplyToMessage();
@@ -308,6 +484,7 @@ public class MessageService {
                 message.getSender().getId(),
                 message.getContent(),
                 message.getCreatedAt(),
+                message.getClientMessageId(),
 
                 reply != null ? reply.getId() : null,
                 reply != null ? reply.getContent() : null,

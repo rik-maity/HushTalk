@@ -11,14 +11,14 @@ import com.hushtalk.entity.OAuthAccount;
 import com.hushtalk.entity.User;
 import com.hushtalk.repository.OAuthAccountRepository;
 import com.hushtalk.repository.UserRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.security.GeneralSecurityException;
@@ -36,6 +36,8 @@ public class GoogleAuthService {
     private final PasswordEncoder passwordEncoder;
     private final AuthService authService;
     private final GoogleIdTokenVerifier verifier;
+
+
 
     public GoogleAuthService(
             UserRepository userRepository,
@@ -60,22 +62,15 @@ public class GoogleAuthService {
     @Transactional
     public AuthResponse authenticate(GoogleAuthRequest request) {
 
-        log.info("[GOOGLE SERVICE] Authentication started");
-        log.info("[GOOGLE SERVICE] Verifying Google ID token");
-
         GoogleIdToken.Payload payload = verifyGoogleToken(
                 request.getIdToken()
         );
-
-        log.info("[GOOGLE SERVICE] Google ID token verified");
-
         String subject = payload.getSubject();
         String email = payload.getEmail();
 
         Boolean emailVerified = payload.getEmailVerified();
 
         if (email == null || !Boolean.TRUE.equals(emailVerified)) {
-            log.warn("[GOOGLE SERVICE] Google email missing or not verified");
 
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
@@ -91,21 +86,11 @@ public class GoogleAuthService {
                 oauthAccountRepository
                         .findByProviderAndProviderSubject("GOOGLE", subject)
                         .orElse(null);
-
-        log.info("[GOOGLE SERVICE] Existing Google account found: {}",
-                existingAccount != null);
-
         if (existingAccount != null) {
-
-            log.info("[GOOGLE SERVICE] Creating session for existing Google account");
-
             return authService.createSession(existingAccount.getUser());
         }
 
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
-
-            log.warn("[GOOGLE SERVICE] Email already belongs to a HushTalk account");
-
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "An account with this email already exists. Sign in to HushTalk first, then link Google from your account."
@@ -114,11 +99,7 @@ public class GoogleAuthService {
 
         String username = request.getUsername();
 
-        log.info("[GOOGLE SERVICE] Checking supplied username");
-
         if (username == null || username.isBlank()) {
-
-            log.info("[GOOGLE SERVICE] Username required for new Google account");
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -130,8 +111,6 @@ public class GoogleAuthService {
 
         if (!username.matches("^[a-z0-9_]{3,30}$")) {
 
-            log.warn("[GOOGLE SERVICE] Username format validation failed");
-
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Username must be 3–30 characters and contain only letters, numbers and underscores."
@@ -139,8 +118,6 @@ public class GoogleAuthService {
         }
 
         if (userRepository.existsByUsernameIgnoreCase(username)) {
-
-            log.warn("[GOOGLE SERVICE] Requested username is already taken");
 
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
@@ -154,9 +131,6 @@ public class GoogleAuthService {
         user.setEmail(normalizedEmail);
         user.setPassword(null);
         user.setEmailVerified(true);
-
-        log.info("[GOOGLE SERVICE] Creating new HushTalk user");
-
         User savedUser = userRepository.save(user);
 
         OAuthAccount oauthAccount = new OAuthAccount();
@@ -168,9 +142,6 @@ public class GoogleAuthService {
         oauthAccount.setEmailVerified(true);
 
         oauthAccountRepository.save(oauthAccount);
-
-        log.info("[GOOGLE SERVICE] Google account linked; creating authentication session");
-
         return authService.createSession(savedUser);
     }
 
@@ -280,8 +251,6 @@ public class GoogleAuthService {
 
             if (idToken == null) {
 
-                log.warn("[GOOGLE SERVICE] Google token verifier returned no token");
-
                 throw new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED,
                         "Invalid Google ID token."
@@ -292,8 +261,7 @@ public class GoogleAuthService {
 
         } catch (GeneralSecurityException | IOException exception) {
 
-            log.error("[GOOGLE SERVICE] Google token verification failed: {}",
-                    exception.getClass().getSimpleName());
+            log.error("Google ID token verification failed", exception);
 
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,

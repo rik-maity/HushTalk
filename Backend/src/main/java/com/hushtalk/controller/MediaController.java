@@ -43,7 +43,7 @@ public class MediaController {
 
             @PathVariable Long conversationId,
 
-            @ModelAttribute MediaMessageRequest request,
+            @Valid@ModelAttribute MediaMessageRequest request,
 
             @AuthenticationPrincipal Long userId
 

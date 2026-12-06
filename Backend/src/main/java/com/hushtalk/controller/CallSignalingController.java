@@ -141,4 +141,16 @@ public class CallSignalingController {
 
         return Long.valueOf(principal.getName());
     }
+
+    // Reconcile local call state after a signaling reconnect.
+    @MessageMapping("/calls/{callId}/sync")
+    public void sync(
+            @DestinationVariable UUID callId,
+            Principal principal
+    ) {
+        callSignalingService.syncCall(
+                callId,
+                authenticatedUserId(principal)
+        );
+    }
 }

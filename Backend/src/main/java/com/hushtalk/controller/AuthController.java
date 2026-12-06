@@ -6,8 +6,6 @@ import com.hushtalk.service.AuthService;
 import com.hushtalk.service.EmailVerificationWorkflowService;
 import com.hushtalk.service.GoogleAuthService;
 import jakarta.validation.Valid;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -15,10 +13,6 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
-
-    private static final Logger log =
-            LoggerFactory.getLogger(AuthController.class);
-
     private final AuthService authService;
     private final EmailVerificationWorkflowService verificationWorkflow;
     private final GoogleAuthService googleAuthService;
@@ -44,16 +38,6 @@ public class AuthController {
     public AuthResponse googleLogin(
             @Valid @RequestBody GoogleAuthRequest request
     ) {
-        log.info("[GOOGLE CONTROLLER] Google login endpoint reached");
-
-        log.info("[GOOGLE CONTROLLER] ID token present: {}",
-                request.getIdToken() != null &&
-                        !request.getIdToken().isBlank());
-
-        log.info("[GOOGLE CONTROLLER] Username present: {}",
-                request.getUsername() != null &&
-                        !request.getUsername().isBlank());
-
         return googleAuthService.authenticate(request);
     }
 

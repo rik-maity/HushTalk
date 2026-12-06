@@ -73,25 +73,26 @@ public class MessageReceiptService {
             Long messageId,
             Long userId
     ) {
-        MessageReceipt receipt = getRecipientReceipt(
+        verifyMembership(conversationId, userId);
+        getMessage(conversationId, messageId);
+
+        int changed = receiptRepository.markDeliveredIfSent(
+                messageId,
+                userId,
+                MessageReceiptStatus.SENT,
+                MessageReceiptStatus.DELIVERED,
+                LocalDateTime.now()
+        );
+
+        MessageReceipt saved = getRecipientReceipt(
                 conversationId,
                 messageId,
                 userId
         );
 
-        boolean changed = false;
-
-        if (receipt.getStatus() == MessageReceiptStatus.SENT) {
-            receipt.setStatus(MessageReceiptStatus.DELIVERED);
-            receipt.setDeliveredAt(LocalDateTime.now());
-            changed = true;
-        }
-
-        MessageReceipt saved = receiptRepository.save(receipt);
-
         MessageReceiptResponse response = toResponse(saved);
 
-        if (changed) {
+        if (changed > 0) {
             broadcast(conversationId, response);
         }
 
@@ -104,39 +105,30 @@ public class MessageReceiptService {
             Long messageId,
             Long userId
     ) {
-        MessageReceipt receipt = getRecipientReceipt(
+        verifyMembership(conversationId, userId);
+        getMessage(conversationId, messageId);
+
+        int changed = receiptRepository.markReadIfNotAlreadyRead(
+                messageId,
+                userId,
+                MessageReceiptStatus.READ,
+                LocalDateTime.now()
+        );
+
+        MessageReceipt saved = getRecipientReceipt(
                 conversationId,
                 messageId,
                 userId
         );
 
-        boolean changed = false;
-
-        if (receipt.getStatus() != MessageReceiptStatus.READ) {
-
-            LocalDateTime now = LocalDateTime.now();
-
-            if (receipt.getDeliveredAt() == null) {
-                receipt.setDeliveredAt(now);
-            }
-
-            receipt.setReadAt(now);
-            receipt.setStatus(MessageReceiptStatus.READ);
-
-            changed = true;
-        }
-
-        MessageReceipt saved = receiptRepository.save(receipt);
-
         MessageReceiptResponse response = toResponse(saved);
 
-        if (changed) {
+        if (changed > 0) {
             broadcast(conversationId, response);
         }
 
         return response;
     }
-
     @Transactional(readOnly = true)
     public List<MessageReceiptResponse> getReceipts(
             Long conversationId,

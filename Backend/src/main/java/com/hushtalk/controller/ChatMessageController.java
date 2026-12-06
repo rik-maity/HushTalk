@@ -1,3 +1,4 @@
+
 package com.hushtalk.controller;
 
 import com.hushtalk.dto.MessageRequest;
@@ -42,24 +43,29 @@ public class ChatMessageController {
     ) {
         Long userId = Long.valueOf(principal.getName());
 
-        // Persist the message before publishing events.
+        // Persist the message before publishing WebSocket events.
+        // The service handles validation, membership, friendship
+        // and message idempotency.
         MessageResponse savedMessage = messageService.createMessage(
                 conversationId,
                 request,
                 userId
         );
 
-        // Existing channel: clients currently inside this conversation.
+        // Broadcast to clients currently subscribed to this conversation.
         messagingTemplate.convertAndSend(
                 "/topic/conversations/" + conversationId,
                 savedMessage
         );
 
-        // New channel: every member's inbox, including the sender.
+        // Notify every conversation member's inbox.
+        // This includes the sender, allowing their other sessions/tabs
+        // to synchronize as well.
         List<ConversationMembership> members =
                 membershipRepository.findByConversationId(conversationId);
 
         for (ConversationMembership member : members) {
+
             Long memberUserId = member.getUser().getId();
 
             messagingTemplate.convertAndSendToUser(

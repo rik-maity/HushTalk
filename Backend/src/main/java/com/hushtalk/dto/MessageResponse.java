@@ -10,6 +10,7 @@ public class MessageResponse {
     private final Long senderId;
     private final String content;
     private final LocalDateTime createdAt;
+    private final String clientMessageId;
 
     private final Long replyToMessageId;
     private final String replyToMessageContent;
@@ -23,6 +24,7 @@ public class MessageResponse {
             Long senderId,
             String content,
             LocalDateTime createdAt,
+            String clientMessageId,
             Long replyToMessageId,
             String replyToMessageContent,
             Long replyToSenderId,
@@ -33,6 +35,7 @@ public class MessageResponse {
         this.senderId = senderId;
         this.content = content;
         this.createdAt = createdAt;
+        this.clientMessageId = clientMessageId;
 
         this.replyToMessageId = replyToMessageId;
         this.replyToMessageContent = replyToMessageContent;
@@ -41,6 +44,32 @@ public class MessageResponse {
         this.attachments = attachments == null
                 ? List.of()
                 : List.copyOf(attachments);
+    }
+
+    // Backward-compatible constructor.
+    public MessageResponse(
+            Long id,
+            Long conversationId,
+            Long senderId,
+            String content,
+            LocalDateTime createdAt,
+            Long replyToMessageId,
+            String replyToMessageContent,
+            Long replyToSenderId,
+            List<MediaAttachmentResponse> attachments
+    ) {
+        this(
+                id,
+                conversationId,
+                senderId,
+                content,
+                createdAt,
+                null,
+                replyToMessageId,
+                replyToMessageContent,
+                replyToSenderId,
+                attachments
+        );
     }
 
     public Long getId() {
@@ -61,6 +90,10 @@ public class MessageResponse {
 
     public LocalDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public String getClientMessageId() {
+        return clientMessageId;
     }
 
     public Long getReplyToMessageId() {

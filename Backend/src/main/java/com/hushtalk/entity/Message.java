@@ -1,3 +1,4 @@
+
 package com.hushtalk.entity;
 
 import jakarta.persistence.*;
@@ -15,6 +16,11 @@ import java.time.LocalDateTime;
                 @Index(
                         name = "idx_message_sender",
                         columnList = "sender_id"
+                ),
+                @Index(
+                        name = "uk_message_sender_client_key",
+                        columnList = "sender_id, client_message_id",
+                        unique = true
                 )
         }
 )
@@ -49,6 +55,9 @@ public class Message {
             nullable = false
     )
     private LocalDateTime createdAt;
+
+    @Column(name = "client_message_id", length = 36)
+    private String clientMessageId;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(
@@ -93,6 +102,14 @@ public class Message {
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public String getClientMessageId() {
+        return clientMessageId;
+    }
+
+    public void setClientMessageId(String clientMessageId) {
+        this.clientMessageId = clientMessageId;
     }
 
     public Message getReplyToMessage() {

@@ -39,17 +39,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String authorizationHeader =
                 request.getHeader("Authorization");
 
-        log.info("[JWT FILTER] Request: {} {}",
-                request.getMethod(),
-                request.getRequestURI());
-
-        log.info("[JWT FILTER] Authorization header present: {}",
-                authorizationHeader != null);
-
         if (authorizationHeader == null ||
                 !authorizationHeader.startsWith("Bearer ")) {
-
-            log.info("[JWT FILTER] No Bearer token. Continuing filter chain.");
 
             filterChain.doFilter(request, response);
             return;
@@ -72,13 +63,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             SecurityContextHolder.getContext()
                     .setAuthentication(authentication);
 
-            log.info("[JWT FILTER] Authentication established for user ID: {}",
-                    userId);
-
         } catch (JwtException | IllegalArgumentException exception) {
 
-            log.warn("[JWT FILTER] JWT rejected: {}",
-                    exception.getClass().getSimpleName());
+            log.debug(
+                    "JWT authentication rejected: {}",
+                    exception.getClass().getSimpleName()
+            );
 
             SecurityContextHolder.clearContext();
         }
