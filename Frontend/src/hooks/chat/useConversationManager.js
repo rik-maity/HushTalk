@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+
+import {
+  useCallback,
+  useEffect,
+  useState
+} from "react";
 
 import {
   createGroupConversation,
@@ -8,12 +13,21 @@ import {
 import { fetchFriends } from "../../api/friendApi";
 import { getErrorMessage } from "../../api/client";
 
+function normalizeConversation(conversation) {
+  return {
+    ...conversation,
+    unreadCount: Number(conversation.unreadCount || 0)
+  };
+}
+
 export default function useConversationManager({ setPageError }) {
+
   const [conversations, setConversations] = useState([]);
   const [friends, setFriends] = useState([]);
   const [users, setUsers] = useState([]);
 
   const [selected, setSelected] = useState(null);
+
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -21,6 +35,15 @@ export default function useConversationManager({ setPageError }) {
   const [groupName, setGroupName] = useState("");
   const [selectedFriendIds, setSelectedFriendIds] = useState([]);
   const [creating, setCreating] = useState(false);
+
+  const refreshFriends = useCallback(async () => {
+    const data = await fetchFriends();
+
+    setFriends(data);
+    setUsers(data.map((item) => item.friend));
+
+    return data;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -35,20 +58,20 @@ export default function useConversationManager({ setPageError }) {
         if (!active) return;
 
         setConversations(
-          conversationData.map((conversation) => ({
-            ...conversation,
-            unreadCount: Number(conversation.unreadCount || 0)
-          }))
+          conversationData.map(normalizeConversation)
         );
 
         setFriends(friendData);
         setUsers(friendData.map((item) => item.friend));
+
       } catch (error) {
         if (active) {
           setPageError(getErrorMessage(error));
         }
       } finally {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     }
 
@@ -60,7 +83,12 @@ export default function useConversationManager({ setPageError }) {
   }, [setPageError]);
 
   const handleSelectConversation = useCallback((conversation) => {
-    setSelected(conversation);
+    const selectedConversation = {
+      ...conversation,
+      unreadCount: 0
+    };
+
+    setSelected(selectedConversation);
 
     setConversations((current) =>
       current.map((item) =>
@@ -71,37 +99,82 @@ export default function useConversationManager({ setPageError }) {
     );
   }, []);
 
-  const refreshConversations = useCallback(async (preferredId) => {
-    const data = await fetchConversations();
+  const refreshConversations = useCallback(
+    async (preferredId) => {
 
-    setConversations((current) =>
-      data.map((conversation) => {
-        const existing = current.find(
-          (item) => Number(item.id) === Number(conversation.id)
+      const data = await fetchConversations();
+
+      const normalized = data.map(normalizeConversation);
+
+      setConversations(normalized);
+
+      setSelected((current) => {
+
+        const targetId = preferredId ?? current?.id;
+
+        if (targetId == null) {
+          return current;
+        }
+
+        const updated = normalized.find(
+          (conversation) =>
+            Number(conversation.id) === Number(targetId)
         );
 
-        return {
-          ...conversation,
-          unreadCount: Number(
-            existing?.unreadCount ??
-            conversation.unreadCount ??
-            0
-          )
-        };
-      })
+        return updated || current;
+      });
+
+      return normalized;
+    },
+    []
+  );
+
+  const handleFriendshipRemoved = useCallback((friendId) => {
+
+    const id = Number(friendId);
+
+    setFriends((current) =>
+      current.filter(
+        (item) => Number(item.friend?.id) !== id
+      )
     );
 
-    if (preferredId) {
-      const item = data.find(
-        (conversation) =>
-          Number(conversation.id) === Number(preferredId)
-      );
+    setUsers((current) =>
+      current.filter(
+        (item) => Number(item.id) !== id
+      )
+    );
 
-      if (item) setSelected(item);
-    }
+    const makeReadOnly = (conversation) => {
+
+      if (
+        conversation.type !== "DIRECT" ||
+        !(conversation.members || []).some(
+          (member) => Number(member.id) === id
+        )
+      ) {
+        return conversation;
+      }
+
+      return {
+        ...conversation,
+        canSend: false,
+        canCall: false
+      };
+    };
+
+    setConversations((current) =>
+      current.map(makeReadOnly)
+    );
+
+    setSelected((current) =>
+      current ? makeReadOnly(current) : current
+    );
+
   }, []);
 
   const toggleSelectedFriend = useCallback((friendId) => {
+
     const id = Number(friendId);
 
     setSelectedFriendIds((current) =>
@@ -109,44 +182,55 @@ export default function useConversationManager({ setPageError }) {
         ? current.filter((item) => item !== id)
         : [...current, id]
     );
+
   }, []);
 
-  const handleCreateGroup = useCallback(async (event) => {
-    event.preventDefault();
+  const handleCreateGroup = useCallback(
+    async (event) => {
 
-    if (!groupName.trim() || selectedFriendIds.length === 0) {
-      return;
-    }
+      event.preventDefault();
 
-    setCreating(true);
-    setPageError("");
+      if (
+        !groupName.trim() ||
+        selectedFriendIds.length === 0
+      ) {
+        return;
+      }
 
-    try {
-      const created = await createGroupConversation(
-        groupName.trim(),
-        selectedFriendIds
-      );
+      setCreating(true);
+      setPageError("");
 
-      setGroupName("");
-      setSelectedFriendIds([]);
-      setModalOpen(false);
+      try {
 
-      await refreshConversations(created.id);
-    } catch (error) {
-      setPageError(getErrorMessage(error));
-    } finally {
-      setCreating(false);
-    }
-  }, [
-    groupName,
-    selectedFriendIds,
-    refreshConversations,
-    setPageError
-  ]);
+        const created = await createGroupConversation(
+          groupName.trim(),
+          selectedFriendIds
+        );
+
+        setGroupName("");
+        setSelectedFriendIds([]);
+        setModalOpen(false);
+
+        await refreshConversations(created.id);
+
+      } catch (error) {
+        setPageError(getErrorMessage(error));
+      } finally {
+        setCreating(false);
+      }
+    },
+    [
+      groupName,
+      selectedFriendIds,
+      refreshConversations,
+      setPageError
+    ]
+  );
 
   return {
     conversations,
     setConversations,
+
     friends,
     users,
 
@@ -155,6 +239,7 @@ export default function useConversationManager({ setPageError }) {
 
     search,
     setSearch,
+
     loading,
 
     modalOpen,
@@ -170,6 +255,8 @@ export default function useConversationManager({ setPageError }) {
 
     handleSelectConversation,
     refreshConversations,
+    refreshFriends,
+    handleFriendshipRemoved,
     handleCreateGroup
   };
 }

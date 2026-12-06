@@ -160,9 +160,15 @@ export async function createGroupConversation(name, memberIds) {
 // Media sharing
 // --------------------
 
+
 export async function uploadMediaMessage(
   conversationId,
-  { content, replyToMessageId, files },
+  {
+    content,
+    replyToMessageId,
+    clientMessageId,
+    files
+  },
   onUploadProgress
 ) {
   const formData = new FormData();
@@ -176,32 +182,36 @@ export async function uploadMediaMessage(
     );
   }
 
+  if (clientMessageId) {
+    formData.append("clientMessageId", clientMessageId);
+  }
+
   files.forEach((file) => {
     formData.append("files", file);
   });
 
   const { data } = await api.post(
-  `/api/v1/conversations/${conversationId}/messages/media`,
-  formData,
-  {
-    headers: {
-      "Content-Type": null
-    },
+    `/api/v1/conversations/${conversationId}/messages/media`,
+    formData,
+    {
+      headers: {
+        "Content-Type": null
+      },
+      onUploadProgress: (event) => {
+        if (!event.total) return;
 
-    onUploadProgress: (event) => {
-      if (!event.total) return;
+        const percentage = Math.round(
+          (event.loaded * 100) / event.total
+        );
 
-      const percentage = Math.round(
-        (event.loaded * 100) / event.total
-      );
-
-      onUploadProgress?.(percentage);
+        onUploadProgress?.(percentage);
+      }
     }
-  }
-);
+  );
 
   return data;
 }
+
 
 export async function deleteMedia(mediaId) {
   const { data } = await api.delete(

@@ -1,3 +1,4 @@
+
 import {
   useCallback,
   useEffect,
@@ -18,12 +19,48 @@ import {
 } from "../../api/chatApi";
 
 import { getErrorMessage } from "../../api/client";
-
 import { mergeMessages } from "../../utils/chat/mergeMessages";
+import { mapWithConcurrency } from "../../utils/chat/mapWithConcurrency";
 
-import {
-  mapWithConcurrency
-} from "../../utils/chat/mapWithConcurrency";
+function createClientMessageId() {
+  if (globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(
+    /[xy]/g,
+    (character) => {
+      const random = Math.random() * 16 | 0;
+
+      const value = character === "x"
+        ? random
+        : (random & 0x3 | 0x8);
+
+      return value.toString(16);
+    }
+  );
+}
+
+function receiptStatusRank(receipt) {
+  const status = String(
+    receipt?.status ?? receipt?.receiptStatus ?? ""
+  ).toUpperCase();
+
+  if (status === "READ") return 3;
+  if (status === "DELIVERED") return 2;
+  if (status === "SENT") return 1;
+
+  return 0;
+}
+
+function mergeReceipt(existing, incoming) {
+  if (!existing) return incoming;
+  if (!incoming) return existing;
+
+  return receiptStatusRank(incoming) >= receiptStatusRank(existing)
+    ? { ...existing, ...incoming }
+    : { ...incoming, ...existing };
+}
 
 export default function useMessageManager({
   selected,
@@ -31,6 +68,10 @@ export default function useMessageManager({
   setPageError,
   onConversationRead
 }) {
+  // --------------------------------------------------
+  // STATE
+  // --------------------------------------------------
+
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
   const [replyingTo, setReplyingTo] = useState(null);
@@ -38,8 +79,73 @@ export default function useMessageManager({
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
+  // --------------------------------------------------
+  // REFS
+  // --------------------------------------------------
+
   const readMarkedRef = useRef(new Set());
   const deliveredMarkedRef = useRef(new Set());
+
+  const readInFlightRef = useRef(new Set());
+  const deliveredInFlightRef = useRef(new Set());
+
+  const selectedConversationIdRef = useRef(selected?.id);
+  selectedConversationIdRef.current = selected?.id;
+
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  const replyingToRef = useRef(replyingTo);
+  replyingToRef.current = replyingTo;
+
+  const historySyncRef = useRef(null);
+
+  const processedIncomingRef = useRef(new Set());
+
+  const pendingTextByIdRef = useRef(new Map());
+  const pendingTextFingerprintRef = useRef(new Map());
+  const pendingMediaFingerprintRef = useRef(new Map());
+
+  // --------------------------------------------------
+  // ACKNOWLEDGE TEXT MESSAGE
+  // --------------------------------------------------
+
+  const acknowledgeTextMessage = useCallback((message) => {
+    const clientMessageId = message?.clientMessageId;
+
+    if (!clientMessageId) return;
+
+    const key = String(clientMessageId);
+
+    const pending = pendingTextByIdRef.current.get(key);
+
+    if (!pending) return;
+
+    pendingTextByIdRef.current.delete(key);
+
+    pendingTextFingerprintRef.current.delete(
+      pending.fingerprint
+    );
+
+    if (
+      Number(selectedConversationIdRef.current) !==
+      Number(pending.conversationId)
+    ) {
+      return;
+    }
+
+    // Clear only the exact draft that was acknowledged.
+    if (draftRef.current.trim() === pending.content) {
+      setDraft("");
+    }
+
+    if (
+      Number(replyingToRef.current?.id ?? 0) ===
+      Number(pending.replyToMessageId ?? 0)
+    ) {
+      setReplyingTo(null);
+    }
+  }, []);
 
   // --------------------------------------------------
   // RECEIPTS
@@ -66,7 +172,10 @@ export default function useMessageManager({
         const updated = [...receipts];
 
         if (index >= 0) {
-          updated[index] = receipt;
+          updated[index] = mergeReceipt(
+            updated[index],
+            receipt
+          );
         } else {
           updated.push(receipt);
         }
@@ -79,56 +188,85 @@ export default function useMessageManager({
     );
   }, []);
 
+  // --------------------------------------------------
+  // MARK INCOMING MESSAGE AS DELIVERED / READ
+  // --------------------------------------------------
+
   const markIncomingMessage = useCallback(
     async (message, conversationId, shouldRead) => {
       if (
-        !message ||
+        !message?.id ||
+        !conversationId ||
         Number(message.senderId) === Number(currentUserId)
       ) {
         return;
       }
 
-      const messageId = message.id;
+      const messageKey = String(message.id);
 
       if (shouldRead) {
-        if (readMarkedRef.current.has(messageId)) return;
+        if (
+          readMarkedRef.current.has(messageKey) ||
+          readInFlightRef.current.has(messageKey)
+        ) {
+          return;
+        }
+
+        readInFlightRef.current.add(messageKey);
 
         try {
           const receipt = await markMessageRead(
             conversationId,
-            messageId
+            message.id
           );
 
-          readMarkedRef.current.add(messageId);
-          deliveredMarkedRef.current.add(messageId);
+          readMarkedRef.current.add(messageKey);
+          deliveredMarkedRef.current.add(messageKey);
 
-          updateReceipt(receipt);
+          if (receipt) {
+            updateReceipt(receipt);
+          }
         } catch (error) {
           console.error(
             "Could not mark message as read:",
             error
           );
+        } finally {
+          readInFlightRef.current.delete(messageKey);
         }
 
         return;
       }
 
-      if (deliveredMarkedRef.current.has(messageId)) return;
+      if (
+        deliveredMarkedRef.current.has(messageKey) ||
+        readMarkedRef.current.has(messageKey) ||
+        deliveredInFlightRef.current.has(messageKey) ||
+        readInFlightRef.current.has(messageKey)
+      ) {
+        return;
+      }
+
+      deliveredInFlightRef.current.add(messageKey);
 
       try {
         const receipt = await markMessageDelivered(
           conversationId,
-          messageId
+          message.id
         );
 
-        deliveredMarkedRef.current.add(messageId);
+        deliveredMarkedRef.current.add(messageKey);
 
-        updateReceipt(receipt);
+        if (receipt) {
+          updateReceipt(receipt);
+        }
       } catch (error) {
         console.error(
           "Could not mark message as delivered:",
           error
         );
+      } finally {
+        deliveredInFlightRef.current.delete(messageKey);
       }
     },
     [currentUserId, updateReceipt]
@@ -142,6 +280,34 @@ export default function useMessageManager({
     (incoming) => {
       if (!incoming?.id) return;
 
+      // Ignore events belonging to another conversation.
+      if (
+        incoming.conversationId != null &&
+        Number(incoming.conversationId) !==
+          Number(selectedConversationIdRef.current)
+      ) {
+        return;
+      }
+
+      // A server echo acknowledges a pending text message.
+      acknowledgeTextMessage(incoming);
+
+      const messageKey = String(incoming.id);
+
+      if (processedIncomingRef.current.has(messageKey)) {
+        return;
+      }
+
+      processedIncomingRef.current.add(messageKey);
+
+      // Bound the deduplication cache.
+      if (processedIncomingRef.current.size > 1000) {
+        const oldestKey =
+          processedIncomingRef.current.values().next().value;
+
+        processedIncomingRef.current.delete(oldestKey);
+      }
+
       setMessages((current) =>
         mergeMessages(current, [incoming])
       );
@@ -152,16 +318,22 @@ export default function useMessageManager({
         document.visibilityState === "visible"
       );
     },
-    [markIncomingMessage]
+    [acknowledgeTextMessage, markIncomingMessage]
   );
 
+  // --------------------------------------------------
+  // RECEIPT EVENT
+  // --------------------------------------------------
+
   const handleReceipt = useCallback(
-    (receipt) => updateReceipt(receipt),
+    (receipt) => {
+      updateReceipt(receipt);
+    },
     [updateReceipt]
   );
 
   // --------------------------------------------------
-  // REACTIONS
+  // REACTION EVENT
   // --------------------------------------------------
 
   const handleReaction = useCallback((event) => {
@@ -182,7 +354,8 @@ export default function useMessageManager({
         if (event.action === "ADDED") {
           if (
             reactions.some(
-              (item) => item.id === reaction.id
+              (item) =>
+                Number(item.id) === Number(reaction.id)
             )
           ) {
             return message;
@@ -198,7 +371,8 @@ export default function useMessageManager({
           return {
             ...message,
             reactions: reactions.filter(
-              (item) => item.id !== reaction.id
+              (item) =>
+                Number(item.id) !== Number(reaction.id)
             )
           };
         }
@@ -209,27 +383,54 @@ export default function useMessageManager({
   }, []);
 
   // --------------------------------------------------
-  // LOAD MESSAGE HISTORY
+  // REFRESH LATEST MESSAGE HISTORY
   // --------------------------------------------------
 
-  useEffect(() => {
-    let active = true;
+  const refreshLatestMessages = useCallback(
+    async ({ silent = false } = {}) => {
+      const conversationId = selected?.id;
 
-    setMessages([]);
-    setReplyingTo(null);
-    setDraft("");
+      if (!conversationId) return;
 
-    readMarkedRef.current.clear();
-    deliveredMarkedRef.current.clear();
+      // Reuse an existing request for the same conversation.
+      const existingSync = historySyncRef.current;
 
-    if (!selected?.id) return undefined;
+      if (
+        existingSync &&
+        Number(existingSync.conversationId) ===
+          Number(conversationId)
+      ) {
+        return existingSync.promise;
+      }
 
-    async function loadHistory() {
-      try {
+      // Wait for a previous conversation's synchronization.
+      if (existingSync) {
+        await existingSync.promise.catch(() => {});
+      }
+
+      // Check again after waiting.
+      const currentSync = historySyncRef.current;
+
+      if (
+        currentSync &&
+        Number(currentSync.conversationId) ===
+          Number(conversationId)
+      ) {
+        return currentSync.promise;
+      }
+
+      const request = (async () => {
         const history = await fetchMessageHistory(
-          selected.id
+          conversationId
         );
 
+        if (!Array.isArray(history)) {
+          throw new Error(
+            "Unexpected message history response."
+          );
+        }
+
+        // Existing endpoint returns newest first.
         const orderedHistory = [...history].reverse();
 
         const hydrated = await mapWithConcurrency(
@@ -238,14 +439,14 @@ export default function useMessageManager({
           async (message) => {
             const [reactions, receipts] = await Promise.all([
               fetchMessageReactions(
-                selected.id,
+                conversationId,
                 message.id
               ).catch(() => []),
 
               Number(message.senderId) ===
               Number(currentUserId)
                 ? fetchMessageReceipts(
-                    selected.id,
+                    conversationId,
                     message.id
                   ).catch(() => [])
                 : Promise.resolve([])
@@ -259,12 +460,27 @@ export default function useMessageManager({
           }
         );
 
-        if (!active) return;
+        // Do not apply stale history to a different conversation.
+        if (
+          Number(selectedConversationIdRef.current) !==
+          Number(conversationId)
+        ) {
+          return;
+        }
 
+        // History also acknowledges sends whose WebSocket echo
+        // was missed while the client was disconnected.
+        for (const message of orderedHistory) {
+          acknowledgeTextMessage(message);
+        }
+
+        // Merge so WebSocket messages received during the fetch
+        // are not overwritten.
         setMessages((current) =>
           mergeMessages(hydrated, current)
         );
 
+        // Reconcile receipts for incoming messages.
         for (const message of orderedHistory) {
           if (
             Number(message.senderId) !==
@@ -272,41 +488,86 @@ export default function useMessageManager({
           ) {
             void markIncomingMessage(
               message,
-              selected.id,
+              conversationId,
               document.visibilityState === "visible"
             );
           }
         }
+      })();
+
+      historySyncRef.current = {
+        conversationId,
+        promise: request
+      };
+
+      try {
+        await request;
       } catch (error) {
-        if (active) {
+        if (
+          !silent &&
+          Number(selectedConversationIdRef.current) ===
+            Number(conversationId)
+        ) {
           setPageError(getErrorMessage(error));
         }
+      } finally {
+        if (
+          historySyncRef.current?.promise === request
+        ) {
+          historySyncRef.current = null;
+        }
       }
+    },
+    [
+      selected?.id,
+      currentUserId,
+      markIncomingMessage,
+      acknowledgeTextMessage,
+      setPageError
+    ]
+  );
+
+  // --------------------------------------------------
+  // LOAD MESSAGE HISTORY WHEN CONVERSATION CHANGES
+  // --------------------------------------------------
+
+  useEffect(() => {
+    setMessages([]);
+    setReplyingTo(null);
+    setDraft("");
+
+    readMarkedRef.current.clear();
+    deliveredMarkedRef.current.clear();
+
+    readInFlightRef.current.clear();
+    deliveredInFlightRef.current.clear();
+
+    processedIncomingRef.current.clear();
+
+    if (!selected?.id) {
+      return undefined;
     }
 
-    void loadHistory();
+    void refreshLatestMessages();
 
-    return () => {
-      active = false;
-    };
-  }, [
-    selected?.id,
-    currentUserId,
-    markIncomingMessage,
-    setPageError
-  ]);
+    return undefined;
+  }, [selected?.id, refreshLatestMessages]);
 
   // --------------------------------------------------
   // MARK MESSAGES READ WHEN TAB BECOMES VISIBLE
   // --------------------------------------------------
 
   useEffect(() => {
-    if (!selected?.id) return undefined;
+    if (!selected?.id) {
+      return undefined;
+    }
 
     const conversationId = selected.id;
 
     function handleVisibilityChange() {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible") {
+        return;
+      }
 
       onConversationRead?.(conversationId);
 
@@ -365,60 +626,177 @@ export default function useMessageManager({
         return false;
       }
 
-      // MEDIA MESSAGE
-      if (files.length > 0) {
-        try {
-          setUploading(true);
-          setUploadProgress(0);
+      // Capture the conversation and reply at submission time.
+      const conversationId = Number(selected.id);
 
-          const savedMessage = await uploadMediaMessage(
-            selected.id,
+      const replyToMessageId =
+        replyingTo?.id ?? null;
+
+      // ------------------------------------------------
+      // MEDIA MESSAGE
+      // ------------------------------------------------
+
+      
+if (files.length > 0) {
+  const mediaFingerprint = JSON.stringify({
+    conversationId,
+    replyToMessageId,
+    content,
+    files: files.map((file) => ({
+      name: file.name,
+      size: file.size,
+      type: file.type,
+      lastModified: file.lastModified
+    }))
+  });
+
+  let clientMessageId =
+    pendingMediaFingerprintRef.current.get(mediaFingerprint);
+
+  // Reuse the same key when the user retries an upload.
+  if (!clientMessageId) {
+    clientMessageId = createClientMessageId();
+
+    pendingMediaFingerprintRef.current.set(
+      mediaFingerprint,
+      clientMessageId
+    );
+
+    // Bound pending media retry memory.
+    if (pendingMediaFingerprintRef.current.size > 100) {
+      const oldestFingerprint =
+        pendingMediaFingerprintRef.current.keys().next().value;
+
+      pendingMediaFingerprintRef.current.delete(
+        oldestFingerprint
+      );
+    }
+  }
+
+  try {
+    setUploading(true);
+    setUploadProgress(0);
+
+    const savedMessage = await uploadMediaMessage(
+      conversationId,
+      {
+        content,
+        replyToMessageId,
+        clientMessageId,
+        files
+      },
+      (percentage) => {
+        setUploadProgress(percentage);
+      }
+    );
+
+    // The server has acknowledged this logical upload.
+    pendingMediaFingerprintRef.current.delete(
+      mediaFingerprint
+    );
+
+    if (
+      Number(selectedConversationIdRef.current) ===
+      conversationId
+    ) {
+      if (savedMessage?.id) {
+        setMessages((current) =>
+          mergeMessages(current, [savedMessage])
+        );
+      }
+
+      if (draftRef.current.trim() === content) {
+        setDraft("");
+      }
+
+      if (
+        Number(replyingToRef.current?.id ?? 0) ===
+        Number(replyToMessageId ?? 0)
+      ) {
+        setReplyingTo(null);
+      }
+
+      onTypingChange?.(false);
+    }
+
+    return true;
+  } catch (error) {
+    // Keep the same clientMessageId for a retry.
+    setPageError(getErrorMessage(error));
+    return false;
+  } finally {
+    setUploading(false);
+
+    setTimeout(() => {
+      setUploadProgress(0);
+    }, 500);
+  }
+}
+
+
+      // ------------------------------------------------
+      // TEXT-ONLY MESSAGE
+      // ------------------------------------------------
+
+      if (!connected || !content) {
+        return false;
+      }
+
+      try {
+        const fingerprint = [
+          conversationId,
+          replyToMessageId ?? "",
+          content
+        ].join("|");
+
+        let clientMessageId =
+          pendingTextFingerprintRef.current.get(fingerprint);
+
+        // Reuse the same ID for retries of the same pending send.
+        if (!clientMessageId) {
+          clientMessageId = createClientMessageId();
+
+          pendingTextFingerprintRef.current.set(
+            fingerprint,
+            clientMessageId
+          );
+
+          pendingTextByIdRef.current.set(
+            clientMessageId,
             {
+              conversationId,
               content,
-              replyToMessageId: replyingTo?.id ?? null,
-              files
-            },
-            (percentage) => {
-              setUploadProgress(percentage);
+              replyToMessageId,
+              fingerprint
             }
           );
 
-          if (savedMessage?.id) {
-            setMessages((current) =>
-              mergeMessages(current, [savedMessage])
-            );
+          // Bound pending memory.
+          if (pendingTextByIdRef.current.size > 100) {
+            const oldestId =
+              pendingTextByIdRef.current.keys().next().value;
+
+            const oldest =
+              pendingTextByIdRef.current.get(oldestId);
+
+            pendingTextByIdRef.current.delete(oldestId);
+
+            if (oldest) {
+              pendingTextFingerprintRef.current.delete(
+                oldest.fingerprint
+              );
+            }
           }
-
-          setDraft("");
-          setReplyingTo(null);
-
-          onTypingChange?.(false);
-
-          return true;
-        } catch (error) {
-          setPageError(getErrorMessage(error));
-          return false;
-        } finally {
-          setUploading(false);
-
-          setTimeout(() => {
-            setUploadProgress(0);
-          }, 500);
         }
-      }
 
-      // TEXT-ONLY MESSAGE
-      if (!connected || !content) return false;
-
-      try {
-        publishMessage(selected.id, {
+        publishMessage(conversationId, {
           content,
-          replyToMessageId: replyingTo?.id ?? null
+          replyToMessageId,
+          clientMessageId
         });
 
-        setDraft("");
-        setReplyingTo(null);
-
+        // Keep the draft until server acknowledgement or history
+        // reconciliation confirms persistence.
         onTypingChange?.(false);
 
         return true;
@@ -476,7 +854,9 @@ export default function useMessageManager({
 
   const handleToggleReaction = useCallback(
     async (message, type) => {
-      if (!selected?.id) return;
+      const conversationId = selected?.id;
+
+      if (!conversationId) return;
 
       const existing = (
         message.reactions || []
@@ -490,60 +870,77 @@ export default function useMessageManager({
       try {
         if (existing) {
           await removeMessageReaction(
-            selected.id,
+            conversationId,
             message.id,
             type
           );
 
           setMessages((current) =>
-            current.map((item) =>
-              item.id !== message.id
-                ? item
-                : {
-                    ...item,
-                    reactions: (
-                      item.reactions || []
-                    ).filter(
-                      (reaction) =>
-                        reaction.id !== existing.id
-                    )
-                  }
-            )
+            current.map((item) => {
+              if (
+                Number(item.id) !== Number(message.id)
+              ) {
+                return item;
+              }
+
+              return {
+                ...item,
+                reactions: (
+                  item.reactions || []
+                ).filter(
+                  (reaction) =>
+                    Number(reaction.id) !==
+                    Number(existing.id)
+                )
+              };
+            })
           );
         } else {
           const created = await addMessageReaction(
-            selected.id,
+            conversationId,
             message.id,
             type
           );
 
           setMessages((current) =>
-            current.map((item) =>
-              item.id !== message.id
-                ? item
-                : {
-                    ...item,
-                    reactions: [
-                      ...(item.reactions || []).filter(
-                        (reaction) =>
-                          !(
-                            Number(reaction.userId) ===
-                              Number(created.userId) &&
-                            reaction.type === created.type
-                          )
-                      ),
-                      created
-                    ]
-                  }
-            )
+            current.map((item) => {
+              if (
+                Number(item.id) !== Number(message.id)
+              ) {
+                return item;
+              }
+
+              return {
+                ...item,
+                reactions: [
+                  ...(item.reactions || []).filter(
+                    (reaction) =>
+                      !(
+                        Number(reaction.userId) ===
+                          Number(created.userId) &&
+                        reaction.type === created.type
+                      )
+                  ),
+                  created
+                ]
+              };
+            })
           );
         }
       } catch (error) {
         setPageError(getErrorMessage(error));
       }
     },
-    [selected?.id, currentUserId, setPageError]
+    [
+      selected?.id,
+      currentUserId,
+      setPageError
+    ]
   );
+
+  // --------------------------------------------------
+  // RETURN
+  // --------------------------------------------------
 
   return {
     messages,
@@ -565,6 +962,7 @@ export default function useMessageManager({
     handleDeleteMedia,
     handleToggleReaction,
 
-    markIncomingMessage
+    markIncomingMessage,
+    refreshLatestMessages
   };
 }

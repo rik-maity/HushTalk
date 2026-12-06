@@ -197,15 +197,52 @@ api.interceptors.response.use(
   }
 );
 
+
 export function getErrorMessage(error) {
-  return (
-    error?.response?.data?.code ||
+
+  const status = error?.response?.status;
+
+  const serverMessage =
     error?.response?.data?.message ||
-    error?.response?.data?.detail ||
-    error?.message ||
-    "Something went wrong."
-  );
+    error?.response?.data?.detail;
+
+  if (status === 401) {
+    return "Your session has expired. Please sign in again.";
+  }
+
+  if (status === 403) {
+    return "You don't have permission to perform this action.";
+  }
+
+  if (status === 404) {
+    return "This item is no longer available.";
+  }
+
+  if (status === 409) {
+    return "The information has changed. Please try again.";
+  }
+
+  if (status >= 500) {
+    return "Something went wrong on our server. Please try again.";
+  }
+
+  if (!error?.response) {
+    return "Unable to reach HushTalk. Check your internet connection.";
+  }
+
+  if (
+    typeof serverMessage === "string" &&
+    serverMessage.trim() &&
+    !/exception|stack trace|jdbc|sqlstate|org\.springframework/i.test(
+      serverMessage
+    )
+  ) {
+    return serverMessage;
+  }
+
+  return "Please check your information and try again.";
 }
+
 
 export function getUserIdFromToken(token) {
   try {

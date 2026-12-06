@@ -15,8 +15,6 @@ export default function ChatHeader({
 
   conversation,
 
-  connected,
-
   onBack,
 
   currentUserId,
@@ -170,27 +168,6 @@ export default function ChatHeader({
               {presenceLabel}
 
             </span>
-
-          </div>
-
-
-          {/* CURRENT CLIENT CONNECTION */}
-
-          <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
-
-            <span
-
-              className={`h-1.5 w-1.5 rounded-full ${
-                connected
-                  ? "bg-emerald-500"
-                  : "bg-amber-400"
-              }`}
-
-            />
-
-            {connected
-              ? "Messaging connected"
-              : "Reconnecting…"}
 
           </div>
 

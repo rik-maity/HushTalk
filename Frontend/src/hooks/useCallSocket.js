@@ -1,4 +1,3 @@
-
 import {
   useCallback,
   useEffect,
@@ -13,25 +12,25 @@ import {
   refreshAccessToken
 } from "../api/client";
 
-/**
- * Global authenticated STOMP connection for call signaling.
- * Kept separate from useConversationSocket so incoming calls
- * work even when no conversation is selected.
- */
-export function useCallSocket({ accessToken, onCallEvent }) {
+export function useCallSocket({
+  accessToken,
+  onCallEvent,
+  onConnected
+}) {
   const clientRef = useRef(null);
-  const eventHandlerRef = useRef(onCallEvent);
+  const handlerRef = useRef({});
   const refreshAttemptRef = useRef(null);
 
   const [connected, setConnected] = useState(false);
   const [socketError, setSocketError] = useState("");
 
-  // Keep the latest event handler without reconnecting the socket.
   useEffect(() => {
-    eventHandlerRef.current = onCallEvent;
-  }, [onCallEvent]);
+    handlerRef.current = {
+      onCallEvent,
+      onConnected
+    };
+  }, [onCallEvent, onConnected]);
 
-  // Establish the authenticated signaling connection.
   useEffect(() => {
     if (!accessToken) {
       setConnected(false);
@@ -61,19 +60,17 @@ export function useCallSocket({ accessToken, onCallEvent }) {
 
         client.subscribe("/user/queue/calls", (frame) => {
           try {
-            const event = JSON.parse(frame.body);
-            eventHandlerRef.current?.(event);
-          } catch (error) {
-            console.error(
-              "Could not parse call signaling event:",
-              error
+            handlerRef.current.onCallEvent?.(
+              JSON.parse(frame.body)
             );
-
-            setSocketError(
-              "Could not read an incoming call event."
-            );
+          } catch {
+            console.warn("Invalid call signaling event.");
           }
         });
+
+        // Reconcile local call state after initial connection
+        // and every successful reconnection.
+        handlerRef.current.onConnected?.();
       },
 
       onDisconnect: () => {
@@ -109,7 +106,7 @@ export function useCallSocket({ accessToken, onCallEvent }) {
           refreshAttemptRef.current = accessToken;
 
           refreshAccessToken().catch(() => {
-            // AuthContext handles auth expiration.
+            // AuthContext handles session expiration.
           });
         }
       },
@@ -118,6 +115,7 @@ export function useCallSocket({ accessToken, onCallEvent }) {
         if (!active) return;
 
         setConnected(false);
+
         setSocketError(
           "Could not connect to the call signaling server."
         );
@@ -125,6 +123,7 @@ export function useCallSocket({ accessToken, onCallEvent }) {
     });
 
     clientRef.current = client;
+
     client.activate();
 
     return () => {
@@ -135,16 +134,18 @@ export function useCallSocket({ accessToken, onCallEvent }) {
       }
 
       setConnected(false);
+
       void client.deactivate();
     };
   }, [accessToken]);
 
-  // Common publishing function.
   const publish = useCallback((destination, payload) => {
     const client = clientRef.current;
 
     if (!client?.connected) {
-      throw new Error("Call signaling is not connected.");
+      throw new Error(
+        "Call signaling is not connected."
+      );
     }
 
     client.publish({
@@ -152,11 +153,12 @@ export function useCallSocket({ accessToken, onCallEvent }) {
       headers: {
         "content-type": "application/json"
       },
-      body: payload == null ? "" : JSON.stringify(payload)
+      body: payload == null
+        ? ""
+        : JSON.stringify(payload)
     });
   }, []);
 
-  // Initiate a call.
   const initiateCall = useCallback(
     (conversationId, targetUserId, callType) => {
       publish("/app/calls/initiate", {
@@ -168,7 +170,6 @@ export function useCallSocket({ accessToken, onCallEvent }) {
     [publish]
   );
 
-  // Accept an incoming call.
   const acceptCall = useCallback(
     (callId) => {
       publish(`/app/calls/${callId}/accept`);
@@ -176,7 +177,6 @@ export function useCallSocket({ accessToken, onCallEvent }) {
     [publish]
   );
 
-  // Reject an incoming call.
   const rejectCall = useCallback(
     (callId) => {
       publish(`/app/calls/${callId}/reject`);
@@ -184,7 +184,6 @@ export function useCallSocket({ accessToken, onCallEvent }) {
     [publish]
   );
 
-  // End an active call.
   const endCall = useCallback(
     (callId) => {
       publish(`/app/calls/${callId}/end`);
@@ -192,7 +191,13 @@ export function useCallSocket({ accessToken, onCallEvent }) {
     [publish]
   );
 
-  // Send WebRTC SDP offer.
+  const syncCall = useCallback(
+    (callId) => {
+      publish(`/app/calls/${callId}/sync`);
+    },
+    [publish]
+  );
+
   const sendOffer = useCallback(
     (callId, sdp) => {
       publish(`/app/calls/${callId}/offer`, { sdp });
@@ -200,7 +205,6 @@ export function useCallSocket({ accessToken, onCallEvent }) {
     [publish]
   );
 
-  // Send WebRTC SDP answer.
   const sendAnswer = useCallback(
     (callId, sdp) => {
       publish(`/app/calls/${callId}/answer`, { sdp });
@@ -208,7 +212,6 @@ export function useCallSocket({ accessToken, onCallEvent }) {
     [publish]
   );
 
-  // Send ICE candidate.
   const sendIceCandidate = useCallback(
     (callId, candidate) => {
       publish(`/app/calls/${callId}/ice`, {
@@ -221,18 +224,19 @@ export function useCallSocket({ accessToken, onCallEvent }) {
   );
 
   const updateCallState = useCallback(
-  (callId, state) => {
-    publish(`/app/calls/${callId}/state`, {
-      state: String(state).toUpperCase()
-    });
-  },
-  [publish]
-);
+    (callId, state) => {
+      publish(`/app/calls/${callId}/state`, {
+        state: String(state).toUpperCase()
+      });
+    },
+    [publish]
+  );
 
   return {
     connected,
     socketError,
     initiateCall,
+    syncCall,
     updateCallState,
     acceptCall,
     rejectCall,

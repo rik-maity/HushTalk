@@ -19,32 +19,34 @@ export default function useConversationSocket({
   onMessage,
   onTyping,
   onReceipt,
-  onReaction
+  onReaction,
+  onConnected
 }) {
+
   const clientRef = useRef(null);
-
   const handlersRef = useRef({});
-
   const refreshAttemptRef = useRef(null);
 
   const [connected, setConnected] = useState(false);
-  const [socketError, setSocketError] = useState("");
 
   useEffect(() => {
     handlersRef.current = {
       onMessage,
       onTyping,
       onReceipt,
-      onReaction
+      onReaction,
+      onConnected
     };
   }, [
     onMessage,
     onTyping,
     onReceipt,
-    onReaction
+    onReaction,
+    onConnected
   ]);
 
   useEffect(() => {
+
     if (!accessToken || !conversationId) {
       setConnected(false);
       return undefined;
@@ -53,6 +55,7 @@ export default function useConversationSocket({
     let active = true;
 
     const client = new Client({
+
       brokerURL: WS_URL,
 
       connectHeaders: {
@@ -64,13 +67,12 @@ export default function useConversationSocket({
       heartbeatOutgoing: 10000,
 
       onConnect: () => {
+
         if (!active) return;
 
         setConnected(true);
-        setSocketError("");
         refreshAttemptRef.current = null;
 
-        // Message channel
         client.subscribe(
           `/topic/conversations/${conversationId}`,
           (frame) => {
@@ -78,15 +80,12 @@ export default function useConversationSocket({
               handlersRef.current.onMessage?.(
                 JSON.parse(frame.body)
               );
-            } catch {
-              setSocketError(
-                "Could not read incoming message."
-              );
+            } catch (error) {
+              console.warn("Invalid incoming message event.");
             }
           }
         );
 
-        // Typing channel
         client.subscribe(
           `/topic/conversations/${conversationId}/typing`,
           (frame) => {
@@ -95,14 +94,11 @@ export default function useConversationSocket({
                 JSON.parse(frame.body)
               );
             } catch {
-              setSocketError(
-                "Could not read typing event."
-              );
+              console.warn("Invalid typing event.");
             }
           }
         );
 
-        // Receipt channel
         client.subscribe(
           `/topic/conversations/${conversationId}/receipts`,
           (frame) => {
@@ -111,14 +107,11 @@ export default function useConversationSocket({
                 JSON.parse(frame.body)
               );
             } catch {
-              setSocketError(
-                "Could not read message receipt."
-              );
+              console.warn("Invalid receipt event.");
             }
           }
         );
 
-        // Reaction channel
         client.subscribe(
           `/topic/conversations/${conversationId}/reactions`,
           (frame) => {
@@ -127,34 +120,40 @@ export default function useConversationSocket({
                 JSON.parse(frame.body)
               );
             } catch {
-              setSocketError(
-                "Could not read message reaction."
-              );
+              console.warn("Invalid reaction event.");
             }
           }
         );
+
+        // Initial connection and every successful reconnect
+        // reconcile the currently open conversation.
+        handlersRef.current.onConnected?.();
+
       },
 
       onDisconnect: () => {
-        setConnected(false);
+        if (active) {
+          setConnected(false);
+        }
       },
 
       onWebSocketClose: () => {
-        setConnected(false);
+        if (active) {
+          setConnected(false);
+        }
       },
 
       onStompError: (frame) => {
+
+        if (!active) return;
+
         setConnected(false);
 
         const description =
           frame.headers?.message ||
           frame.body ||
-          "The messaging broker rejected the connection.";
+          "";
 
-        setSocketError(description);
-
-        // If the server rejected an expired/invalid JWT,
-        // refresh it and let the effect establish a new connection.
         if (
           /jwt|token|expired|unauthorized|authentication/i.test(
             description
@@ -164,16 +163,15 @@ export default function useConversationSocket({
           refreshAttemptRef.current = accessToken;
 
           refreshAccessToken().catch(() => {
-            // AuthContext receives the auth-expired event.
+            // AuthContext handles session expiration.
           });
         }
       },
 
       onWebSocketError: () => {
-        setConnected(false);
-        setSocketError(
-          "Could not connect to the HushTalk WebSocket server."
-        );
+        if (active) {
+          setConnected(false);
+        }
       }
     });
 
@@ -182,18 +180,22 @@ export default function useConversationSocket({
     client.activate();
 
     return () => {
+
       active = false;
 
       clientRef.current = null;
 
       setConnected(false);
 
-      client.deactivate();
+      void client.deactivate();
+
     };
+
   }, [accessToken, conversationId]);
 
   const publish = useCallback(
     (destination, payload) => {
+
       if (!clientRef.current?.connected) {
         throw new Error(
           "The real-time connection is not ready."
@@ -233,7 +235,6 @@ export default function useConversationSocket({
 
   return {
     connected,
-    socketError,
     publishMessage,
     publishTyping
   };
